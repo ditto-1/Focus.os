@@ -130,8 +130,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
     if (!password) {
       errors.password = 'Password is required.';
-    } else if (password.length < 6) {
-      errors.password = 'Password must be at least 6 characters.';
+    } else if (password.length < 12) {
+      errors.password = 'Password must be at least 12 characters.';
     }
 
     setFieldErrors(errors);
@@ -506,7 +506,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
               <div>
                 <label className="block font-mono text-[10px] font-bold text-[#2D3142]/80 uppercase mb-1">
-                  Password (min 6 chars)
+                  Password (min 12 chars)
                 </label>
                 <div className="relative">
                   <KeyRound className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-[#2D3142]/40" />

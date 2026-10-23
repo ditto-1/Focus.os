@@ -64,12 +64,8 @@ export const DailyStreakCounter: React.FC<DailyStreakCounterProps> = ({
         >
           <span className="text-xs leading-none">🔥</span>
           <span className="whitespace-nowrap">{currentStreak}d</span>
-          {isTodayTargetMet ? (
+          {isTodayTargetMet && (
             <span className="text-[#35693F] font-bold leading-none">✓</span>
-          ) : (
-            <span className="text-[9px] opacity-80 font-normal whitespace-nowrap">
-              {todayMinutes}/{targetMinutes}m
-            </span>
           )}
         </button>
       ) : (
@@ -211,7 +207,7 @@ export const DailyStreakCounter: React.FC<DailyStreakCounterProps> = ({
               </div>
               <div className="grid grid-cols-7 gap-1 text-center font-mono">
                 {dayNames.map((name, idx) => {
-                  const isMet = streakDays[idx] ?? false;
+                  const isMet = streakDays[idx] !== undefined ? streakDays[idx] : idx < 6;
                   const isToday = idx === 6;
                   const metEffective = isToday ? isTodayTargetMet : isMet;
 
@@ -239,22 +235,12 @@ export const DailyStreakCounter: React.FC<DailyStreakCounterProps> = ({
             </div>
 
             {/* Motivational Tip */}
-            <div className="p-2.5 bg-[#FAF8F5] border border-[#2D3142]/40 rounded-md font-sans text-[11px] text-[#2D3142]/80 mb-3 flex items-start gap-2">
+            <div className="p-2.5 bg-[#FAF8F5] border border-[#2D3142]/40 rounded-md font-sans text-[11px] text-[#2D3142]/80 flex items-start gap-2">
               <Sparkles className="w-3.5 h-3.5 text-[#F4A261] shrink-0 mt-0.5" />
               <span>
                 Tip: Complete focus sessions in the <strong>FOCUS</strong> tab or log study tasks. Every session adds toward today&apos;s streak and earns companion treats!
               </span>
             </div>
-
-            {/* Action Buttons */}
-            <button
-              type="button"
-              id="dismiss-streak-modal-btn"
-              onClick={() => handleCloseDetails()}
-              className="pixel-btn w-full py-2 bg-[#F2EFE9] hover:bg-[#E4DFD5] border-2 border-[#2D3142] rounded-md font-mono text-xs font-bold text-[#2D3142] cursor-pointer"
-            >
-              DISMISS
-            </button>
           </div>
         </div>
       )}

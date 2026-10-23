@@ -25,7 +25,7 @@ export const ConsoleHeader: React.FC<ConsoleHeaderProps> = ({
   onOpenSettings,
 }) => {
   return (
-    <header className="w-full bg-[#FAF8F5] border-b-2 border-[#2D3142] pb-2 sm:pb-3 pt-2 px-2 sm:px-6 select-none overflow-hidden">
+    <header className="w-full bg-[#FAF8F5] border-b-2 border-[#2D3142] pb-2 sm:pb-3 pt-2 px-2.5 sm:px-6 select-none overflow-hidden">
       {/* Handheld top status bar */}
       <div className="flex items-center justify-between gap-1 sm:gap-2 max-w-5xl mx-auto w-full">
         {/* Console brand logo & model */}
@@ -108,7 +108,7 @@ export const ConsoleHeader: React.FC<ConsoleHeaderProps> = ({
               onToggleSound();
             }}
             title="Toggle sound effects"
-            className={`pixel-btn flex items-center justify-center p-1 sm:px-2 sm:py-1 border border-[#2D3142] sm:border-2 font-mono text-[10px] sm:text-[11px] font-bold rounded-xs shrink-0 ${
+            className={`pixel-btn flex items-center justify-center min-w-[30px] min-h-[30px] sm:min-w-0 sm:min-h-0 p-1 sm:px-2 sm:py-1 border border-[#2D3142] sm:border-2 font-mono text-[10px] sm:text-[11px] font-bold rounded-xs shrink-0 ${
               soundEnabled
                 ? 'bg-[#CADBFB] text-[#2D3142] pixel-shadow-sm'
                 : 'bg-[#F2EFE9] text-[#2D3142]/60'
@@ -126,7 +126,7 @@ export const ConsoleHeader: React.FC<ConsoleHeaderProps> = ({
               onToggleAmbient();
             }}
             title="Toggle soothing background noise"
-            className={`pixel-btn flex items-center justify-center p-1 sm:px-2 sm:py-1 border border-[#2D3142] sm:border-2 font-mono text-[10px] sm:text-[11px] font-bold rounded-xs shrink-0 ${
+            className={`pixel-btn flex items-center justify-center min-w-[30px] min-h-[30px] sm:min-w-0 sm:min-h-0 p-1 sm:px-2 sm:py-1 border border-[#2D3142] sm:border-2 font-mono text-[10px] sm:text-[11px] font-bold rounded-xs shrink-0 ${
               ambientNoise
                 ? 'bg-[#F8C390] text-[#2D3142] pixel-shadow-sm'
                 : 'bg-[#F2EFE9] text-[#2D3142]/60'
@@ -145,7 +145,7 @@ export const ConsoleHeader: React.FC<ConsoleHeaderProps> = ({
                 onOpenSettings();
               }}
               title="Open console settings & pet configuration"
-              className="pixel-btn flex items-center justify-center p-1 sm:px-2 sm:py-1 bg-[#FAF8F5] hover:bg-[#CADBFB] border border-[#2D3142] sm:border-2 font-mono text-[10px] sm:text-[11px] font-bold text-[#2D3142] pixel-shadow-sm rounded-xs shrink-0"
+              className="pixel-btn flex items-center justify-center min-w-[30px] min-h-[30px] sm:min-w-0 sm:min-h-0 p-1 sm:px-2 sm:py-1 bg-[#FAF8F5] hover:bg-[#CADBFB] border border-[#2D3142] sm:border-2 font-mono text-[10px] sm:text-[11px] font-bold text-[#2D3142] pixel-shadow-sm rounded-xs shrink-0"
             >
               <Settings className="w-3.5 h-3.5" />
               <span className="hidden sm:inline ml-1">Settings</span>

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Plus, Trash2, Check, Sparkles, Clock, AlertCircle, Play, ChevronDown, ChevronUp, Loader2, FastForward, Pause } from 'lucide-react';
+import { Plus, Trash2, Check, Sparkles, Clock, AlertCircle, Play, ChevronDown, ChevronUp, Loader2, FastForward, Pause, X } from 'lucide-react';
 import { TaskItem, Subtask } from '../types';
 import { playMechanicalClick, playQuestComplete, playChiptuneBeep } from '../utils/audio';
 
@@ -7,6 +7,8 @@ interface TaskPlannerProps {
   tasks: TaskItem[];
   onToggleTask: (id: string) => void;
   onToggleSubtask: (taskId: string, subtaskId: string) => void;
+  onAddSubtask?: (taskId: string, title: string, estimatedMinutes?: number) => void;
+  onDeleteSubtask?: (taskId: string, subtaskId: string) => void;
   onAddTask: (
     title: string,
     priority: 'urgent' | 'high' | 'normal' | 'low',
@@ -28,6 +30,8 @@ export const TaskPlanner: React.FC<TaskPlannerProps> = ({
   tasks,
   onToggleTask,
   onToggleSubtask,
+  onAddSubtask,
+  onDeleteSubtask,
   onAddTask,
   onDeleteTask,
   onBreakdownTask,
@@ -338,17 +342,23 @@ export const TaskPlanner: React.FC<TaskPlannerProps> = ({
                     <div className="mt-3 pt-2.5 border-t border-[#2D3142]/15 flex flex-col xs:flex-row xs:items-center justify-between gap-2 select-none">
                       {/* Left: Subtasks indicator & Delete */}
                       <div className="flex items-center justify-between xs:justify-start gap-1.5 sm:gap-2 w-full xs:w-auto">
-                        {task.subtasks.length > 0 && (
-                          <button
-                            id={`expand-subtasks-${task.id}`}
-                            onClick={() => toggleExpand(task.id)}
-                            className="pixel-btn min-h-[36px] flex items-center gap-1 px-2 sm:px-2.5 py-1 sm:py-1.5 bg-[#FAF8F5] hover:bg-[#F2EFE9] border border-[#2D3142] rounded-xs font-mono text-[11px] sm:text-xs font-bold text-[#2D3142]"
-                            title="Toggle subtasks checklist"
-                          >
-                            <span>{completedSubtasks}/{task.subtasks.length} Steps</span>
-                            {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                          </button>
-                        )}
+                        <button
+                          id={`expand-subtasks-${task.id}`}
+                          onClick={() => toggleExpand(task.id)}
+                          className={`pixel-btn min-h-[36px] flex items-center gap-1 px-2 sm:px-2.5 py-1 sm:py-1.5 border rounded-xs font-mono text-[11px] sm:text-xs font-bold ${
+                            task.subtasks.length > 0
+                              ? 'bg-[#FAF8F5] hover:bg-[#F2EFE9] border-[#2D3142] text-[#2D3142]'
+                              : 'bg-[#FAF8F5]/80 hover:bg-[#F2EFE9] border-[#2D3142]/40 text-[#2D3142]/70'
+                          }`}
+                          title="Toggle subtasks checklist"
+                        >
+                          <span>
+                            {task.subtasks.length > 0
+                              ? `${completedSubtasks}/${task.subtasks.length} Steps`
+                              : '+ Steps'}
+                          </span>
+                          {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                        </button>
 
                         {onPostponeTask && !task.completed && (
                           <button
@@ -418,13 +428,27 @@ export const TaskPlanner: React.FC<TaskPlannerProps> = ({
                     </div>
                   </div>
 
-                  {/* Subtasks Accordion Panel (Full-Row Tap Targets) */}
-                  {isExpanded && task.subtasks.length > 0 && (
+                  {/* Subtasks Accordion Panel (Full-Row Tap Targets & Micro-Step Controls) */}
+                  {isExpanded && (
                     <div className="border-t-2 border-[#2D3142] bg-[#FAF8F5] p-3 space-y-2">
                       <div className="flex items-center justify-between font-mono text-[11px] font-bold text-[#2D3142]/80 mb-1">
-                        <span>Actionable Steps ({completedSubtasks}/{task.subtasks.length} done):</span>
+                        <span>
+                          Actionable Steps ({completedSubtasks}/{task.subtasks.length} done):
+                        </span>
                         <span className="text-[10px] text-[#2D3142]/60 font-sans">Tap row to check</span>
                       </div>
+
+                      {/* Step Progress Bar */}
+                      {task.subtasks.length > 0 && (
+                        <div className="w-full bg-[#E4DFD5] h-1.5 rounded-full overflow-hidden border border-[#2D3142]/30 mb-2">
+                          <div
+                            className="bg-[#7FB685] h-full transition-all duration-300"
+                            style={{
+                              width: `${Math.round((completedSubtasks / task.subtasks.length) * 100)}%`,
+                            }}
+                          />
+                        </div>
+                      )}
 
                       {task.subtasks.map((sub) => (
                         <div
@@ -440,13 +464,23 @@ export const TaskPlanner: React.FC<TaskPlannerProps> = ({
                           }`}
                         >
                           <div className="flex items-center gap-2.5 flex-1 min-w-0">
-                            <div
-                              className={`w-5 h-5 rounded-xs border-2 border-[#2D3142] flex items-center justify-center shrink-0 ${
-                                sub.completed ? 'bg-[#7FB685] text-[#2D3142]' : 'bg-[#FAF8F5]'
+                            <button
+                              type="button"
+                              id={`subtask-check-${sub.id}`}
+                              role="checkbox"
+                              aria-checked={sub.completed}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (!sub.completed) playQuestComplete(soundEnabled);
+                                else playMechanicalClick(soundEnabled);
+                                onToggleSubtask(task.id, sub.id);
+                              }}
+                              className={`w-5 h-5 rounded-xs border-2 border-[#2D3142] flex items-center justify-center shrink-0 transition-colors ${
+                                sub.completed ? 'bg-[#7FB685] text-[#2D3142]' : 'bg-[#FAF8F5] hover:bg-[#F2EFE9]'
                               }`}
                             >
                               {sub.completed && <Check className="w-3.5 h-3.5 stroke-[3]" />}
-                            </div>
+                            </button>
                             <span
                               className={`font-sans text-xs text-[#2D3142] leading-snug break-words ${
                                 sub.completed ? 'line-through text-[#2D3142]/60' : 'font-medium'
@@ -456,11 +490,57 @@ export const TaskPlanner: React.FC<TaskPlannerProps> = ({
                             </span>
                           </div>
 
-                          <span className="font-mono text-[10px] text-[#2D3142]/70 shrink-0">
-                            ~{sub.estimatedMinutes}m · {sub.staminaPoints} SP
-                          </span>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="font-mono text-[10px] text-[#2D3142]/70">
+                              ~{sub.estimatedMinutes}m · {sub.staminaPoints} SP
+                            </span>
+                            {onDeleteSubtask && (
+                              <button
+                                type="button"
+                                title="Delete step"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  playMechanicalClick(soundEnabled);
+                                  onDeleteSubtask(task.id, sub.id);
+                                }}
+                                className="p-1 text-[#2D3142]/40 hover:text-[#BA1A1A] hover:bg-[#FAF8F5] rounded-xs"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
                         </div>
                       ))}
+
+                      {/* Inline Manual Add Step Form */}
+                      {onAddSubtask && !task.completed && (
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            const form = e.currentTarget;
+                            const input = form.elements.namedItem(`new-step-${task.id}`) as HTMLInputElement;
+                            if (input && input.value.trim()) {
+                              playMechanicalClick(soundEnabled);
+                              onAddSubtask(task.id, input.value.trim());
+                              input.value = '';
+                            }
+                          }}
+                          className="flex items-center gap-1.5 pt-1.5"
+                        >
+                          <input
+                            type="text"
+                            name={`new-step-${task.id}`}
+                            placeholder="+ Add step (e.g. read intro, write outline)..."
+                            className="flex-1 min-h-[36px] px-2.5 py-1 bg-[#FAF8F5] border border-[#2D3142] font-mono text-xs text-[#2D3142] placeholder-[#2D3142]/40 rounded-xs pixel-inset-soft"
+                          />
+                          <button
+                            type="submit"
+                            className="pixel-btn min-h-[36px] px-3 py-1 bg-[#7FB685] hover:bg-[#A3CFAB] border border-[#2D3142] font-mono text-xs font-bold text-[#2D3142] rounded-xs shrink-0"
+                          >
+                            + Add Step
+                          </button>
+                        </form>
+                      )}
                     </div>
                   )}
                 </div>

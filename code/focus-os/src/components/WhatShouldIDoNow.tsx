@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
   Sparkles,
+  Compass,
   Clock,
   Zap,
   ArrowRight,
@@ -32,6 +33,7 @@ interface WhatShouldIDoNowProps {
   onPostponeTask?: (taskId: string) => void;
   onInterruptTask?: (taskId: string, elapsedMinutes?: number, remainingMinutes?: number) => void;
   onCompleteTask?: (taskId: string) => void;
+  onToggleSubtask?: (taskId: string, subtaskId: string) => void;
   availableMinutes?: number;
   onUpdateAvailableMinutes?: (minutes: number) => void;
   lastScheduleEvent?: ScheduleChangeEvent | null;
@@ -45,6 +47,7 @@ export const WhatShouldIDoNow: React.FC<WhatShouldIDoNowProps> = ({
   onPostponeTask,
   onInterruptTask,
   onCompleteTask,
+  onToggleSubtask,
   availableMinutes: externalAvailableMinutes,
   onUpdateAvailableMinutes,
   lastScheduleEvent: externalLastScheduleEvent,
@@ -322,8 +325,9 @@ export const WhatShouldIDoNow: React.FC<WhatShouldIDoNowProps> = ({
           {/* Header */}
           <div className="flex items-center justify-between border-b-2 border-[#2D3142] pb-2">
             <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-              <span className="font-mono text-[10px] sm:text-xs font-bold px-2 py-0.5 bg-[#7FB685] border border-[#2D3142] text-[#2D3142] rounded-xs shrink-0">
-                ⭐ Recommended Next Step
+              <span className="font-mono text-[10px] sm:text-xs font-bold px-2 py-0.5 bg-[#7FB685] border border-[#2D3142] text-[#2D3142] rounded-xs shrink-0 flex items-center gap-1">
+                <Compass className="w-3.5 h-3.5" />
+                Top Recommended Focus
               </span>
               {bestMatch.task.status === 'interrupted' && (
                 <span className="font-mono text-[9px] sm:text-[10px] font-bold px-1.5 py-0.5 bg-[#F8C390] border border-[#2D3142] text-[#8E4E14] rounded-xs shrink-0 flex items-center gap-1">
@@ -400,22 +404,71 @@ export const WhatShouldIDoNow: React.FC<WhatShouldIDoNowProps> = ({
             </ul>
           </div>
 
-          {/* Subtasks if any */}
+          {/* Interactive Subtasks Checklist */}
           {bestMatch.task.subtasks.length > 0 && (
-            <div className="bg-[#FAF8F5] border-2 border-[#2D3142] p-3 rounded-xs space-y-1.5">
-              <div className="font-mono text-[11px] font-bold text-[#2D3142] mb-1">
-                Subtasks ({bestMatch.task.subtasks.filter((s) => s.completed).length}/{bestMatch.task.subtasks.length} done):
+            <div className="bg-[#FAF8F5] border-2 border-[#2D3142] p-3 rounded-xs space-y-2">
+              <div className="flex items-center justify-between font-mono text-[11px] font-bold text-[#2D3142]">
+                <span>
+                  Actionable Steps ({bestMatch.task.subtasks.filter((s) => s.completed).length}/{bestMatch.task.subtasks.length} done):
+                </span>
+                <span className="text-[10px] text-[#2D3142]/60 font-sans">
+                  Tap step to check off
+                </span>
               </div>
-              <div className="space-y-1.5">
+
+              {/* Step Progress Bar */}
+              <div className="w-full bg-[#E4DFD5] h-2 rounded-full overflow-hidden border border-[#2D3142]/30">
+                <div
+                  className="bg-[#7FB685] h-full transition-all duration-300"
+                  style={{
+                    width: `${Math.round(
+                      (bestMatch.task.subtasks.filter((s) => s.completed).length /
+                        bestMatch.task.subtasks.length) *
+                        100
+                    )}%`,
+                  }}
+                />
+              </div>
+
+              <div className="space-y-1.5 pt-1">
                 {bestMatch.task.subtasks.map((sub) => (
-                  <div key={sub.id} className="flex items-start gap-2 font-sans text-xs text-[#2D3142]">
-                    <span className="font-mono text-[11px] text-[#7FB685] font-bold shrink-0 mt-0.5">
-                      {sub.completed ? '☑' : '☐'}
+                  <button
+                    type="button"
+                    key={sub.id}
+                    id={`recommended-subtask-${sub.id}`}
+                    onClick={() => {
+                      if (onToggleSubtask) {
+                        if (!sub.completed) playQuestComplete(soundEnabled);
+                        else playMechanicalClick(soundEnabled);
+                        onToggleSubtask(bestMatch.task.id, sub.id);
+                      }
+                    }}
+                    className={`pixel-btn w-full min-h-[40px] flex items-center justify-between gap-2.5 p-2 px-2.5 border border-[#2D3142] rounded-xs text-left transition-colors cursor-pointer select-none ${
+                      sub.completed
+                        ? 'bg-[#E4DFD5]/60 text-[#2D3142]/60'
+                        : 'bg-[#FAF8F5] hover:bg-[#CADBFB]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                      <div
+                        className={`w-4 h-4 rounded-xs border-2 border-[#2D3142] flex items-center justify-center shrink-0 ${
+                          sub.completed ? 'bg-[#7FB685] text-[#2D3142]' : 'bg-[#FAF8F5]'
+                        }`}
+                      >
+                        {sub.completed && <Check className="w-3 h-3 stroke-[3]" />}
+                      </div>
+                      <span
+                        className={`font-sans text-xs leading-snug break-words ${
+                          sub.completed ? 'line-through text-[#2D3142]/60' : 'font-medium text-[#2D3142]'
+                        }`}
+                      >
+                        {sub.title}
+                      </span>
+                    </div>
+                    <span className="font-mono text-[10px] text-[#2D3142]/70 shrink-0">
+                      ~{sub.estimatedMinutes}m · {sub.staminaPoints || 1} SP
                     </span>
-                    <span className={`break-words leading-snug ${sub.completed ? 'line-through opacity-60' : ''}`}>
-                      {sub.title} <span className="font-mono text-[10px] text-[#2D3142]/70">({sub.estimatedMinutes}m)</span>
-                    </span>
-                  </div>
+                  </button>
                 ))}
               </div>
             </div>

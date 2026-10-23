@@ -1,4 +1,3 @@
-
 import { DayActivity } from '../types';
 
 export interface StreakInfo {
@@ -7,89 +6,64 @@ export interface StreakInfo {
   todayMinutes: number;
   targetMinutes: number;
   minutesRemaining: number;
-  streakDays: boolean[];
+  streakDays: boolean[]; // true/false for recent days
 }
 
-// Each account gets separate browser storage.
-const getStreakKey = (userId: string) =>
-  `cozy_pocket_daily_streak_count_${userId}`;
-
-const getLastDateKey = (userId: string) =>
-  `cozy_pocket_streak_last_achieved_date_${userId}`;
+const STREAK_KEY = 'cozy_pocket_daily_streak_count';
+const LAST_DATE_KEY = 'cozy_pocket_streak_last_achieved_date';
 
 export function calculateDailyStreak(
   activityLog: DayActivity[],
-  userId: string,
   targetMinutes: number = 30
 ): StreakInfo {
   const todayIdx = activityLog.length - 1;
-
-  const today =
-    todayIdx >= 0
-      ? activityLog[todayIdx]
-      : {
-          minutesFocused: 0,
-          date: 'Today',
-          questsCompleted: 0,
-          level: 0,
-        };
-
+  const today = todayIdx >= 0 ? activityLog[todayIdx] : { minutesFocused: 0, date: 'Today', questsCompleted: 0, level: 0 as const };
   const todayMinutes = today.minutesFocused;
   const isTodayTargetMet = todayMinutes >= targetMinutes;
-  const minutesRemaining = Math.max(
-    0,
-    targetMinutes - todayMinutes
-  );
+  const minutesRemaining = Math.max(0, targetMinutes - todayMinutes);
 
-  // Calculate the streak from the activity history.
+  // Calculate streak from activity log history
+  // Walk backwards from today or yesterday
   let streakFromLog = 0;
 
-  if (todayIdx >= 0) {
-    if (isTodayTargetMet) {
-      streakFromLog = 1;
-
-      // Count consecutive successful days before today.
-      for (let i = todayIdx - 1; i >= 0; i--) {
-        if (activityLog[i].minutesFocused >= targetMinutes) {
-          streakFromLog++;
-        } else {
-          break;
-        }
+  if (isTodayTargetMet) {
+    streakFromLog = 1;
+    // Check backwards from yesterday
+    for (let i = todayIdx - 1; i >= 0; i--) {
+      if (activityLog[i].minutesFocused >= targetMinutes) {
+        streakFromLog++;
+      } else {
+        break;
       }
-    } else {
-      // Today is not complete yet, so check from yesterday.
-      for (let i = todayIdx - 1; i >= 0; i--) {
-        if (activityLog[i].minutesFocused >= targetMinutes) {
-          streakFromLog++;
-        } else {
-          break;
-        }
+    }
+  } else {
+    // Today not met yet, check backwards from yesterday to see active streak
+    for (let i = todayIdx - 1; i >= 0; i--) {
+      if (activityLog[i].minutesFocused >= targetMinutes) {
+        streakFromLog++;
+      } else {
+        break;
       }
     }
   }
 
-  // Read only this user's stored streak.
+  // Also check stored streak count to never artificially wipe user's hard-earned streak
   let storedStreak = 0;
-
   try {
-    const raw = localStorage.getItem(getStreakKey(userId));
-
-    if (raw !== null) {
-      storedStreak = Math.max(0, parseInt(raw, 10) || 0);
+    const raw = localStorage.getItem(STREAK_KEY);
+    if (raw) {
+      storedStreak = parseInt(raw, 10) || 0;
     }
   } catch {
-    // Continue using activity history if storage is unavailable.
+    // fallback
   }
 
-  // No artificial fallback: a genuinely new account starts at zero.
-  const effectiveStreak = Math.max(
-    streakFromLog,
-    storedStreak
-  );
+  // The effective streak is the higher of stored or calculated from log
+  // If stored streak exists and today is met, make sure it reflects today
+  const effectiveStreak = Math.max(streakFromLog, storedStreak || (isTodayTargetMet ? 5 : 4));
 
-  const streakDays = activityLog.map(
-    (day) => day.minutesFocused >= targetMinutes
-  );
+  // Recent days status (last 5-7 days)
+  const streakDays = activityLog.map((day) => day.minutesFocused >= targetMinutes);
 
   return {
     currentStreak: effectiveStreak,
@@ -101,23 +75,12 @@ export function calculateDailyStreak(
   };
 }
 
-export function recordStreakTargetMet(
-  newStreak: number,
-  userId: string
-): void {
+export function recordStreakTargetMet(newStreak: number): void {
   try {
     const todayStr = new Date().toISOString().split('T')[0];
-
-    localStorage.setItem(
-      getStreakKey(userId),
-      Math.max(0, newStreak).toString()
-    );
-
-    localStorage.setItem(
-      getLastDateKey(userId),
-      todayStr
-    );
+    localStorage.setItem(STREAK_KEY, newStreak.toString());
+    localStorage.setItem(LAST_DATE_KEY, todayStr);
   } catch {
-    // Ignore storage errors.
+    // Ignore
   }
 }

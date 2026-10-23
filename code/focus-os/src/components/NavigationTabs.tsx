@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   Timer,
+  Compass,
   Sparkles,
   CheckSquare,
   Repeat,
@@ -51,7 +52,7 @@ export const NavigationTabs: React.FC<NavigationTabsProps> = ({
 }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  // Primary tabs visible directly on mobile bottom bar
+  // Primary tabs visible directly on mobile bottom bar (4 core focus tabs + More)
   const primaryMobileTabs: {
     id: ScreenTab;
     label: string;
@@ -61,8 +62,8 @@ export const NavigationTabs: React.FC<NavigationTabsProps> = ({
   }[] = [
     {
       id: 'whatnow',
-      label: 'Next',
-      icon: <Sparkles className="w-4 h-4 sm:w-5 sm:h-5" />,
+      label: 'Guide',
+      icon: <Compass className="w-4 h-4 sm:w-5 sm:h-5" />,
     },
     {
       id: 'focus',
@@ -81,11 +82,6 @@ export const NavigationTabs: React.FC<NavigationTabsProps> = ({
       label: 'Habits',
       icon: <Repeat className="w-4 h-4 sm:w-5 sm:h-5" />,
     },
-    {
-      id: 'sensory',
-      label: 'Calm',
-      icon: <Wind className="w-4 h-4 sm:w-5 sm:h-5" />,
-    },
   ];
 
   // Full desktop tabs list (Rendered at top of main on bigger screens - never obscures bottom)
@@ -98,9 +94,9 @@ export const NavigationTabs: React.FC<NavigationTabsProps> = ({
   }[] = [
     {
       id: 'whatnow',
-      label: 'What Now',
-      sub: 'Priority Guide',
-      icon: <Sparkles className="w-4 h-4" />,
+      label: 'Guide',
+      sub: 'Priority Compass',
+      icon: <Compass className="w-4 h-4" />,
     },
     {
       id: 'focus',
@@ -141,7 +137,7 @@ export const NavigationTabs: React.FC<NavigationTabsProps> = ({
     },
   ];
 
-  const isSecondaryTabActive = currentTab === 'music' || currentTab === 'cartridge';
+  const isSecondaryTabActive = currentTab === 'sensory' || currentTab === 'music' || currentTab === 'cartridge';
 
   const handleTabClick = (tab: ScreenTab) => {
     playMechanicalClick(soundEnabled);
@@ -235,13 +231,13 @@ export const NavigationTabs: React.FC<NavigationTabsProps> = ({
 
                     {/* Task count badge */}
                     {tab.badge !== undefined && tab.badge > 0 && (
-                      <span className="absolute -top-1.5 -right-2 font-mono text-[9px] font-bold px-1 bg-[#F4A261] border border-[#2D3142] text-[#2D3142] rounded-xs leading-none">
+                      <span className="absolute -top-1.5 -right-1 font-mono text-[9px] font-bold px-1 bg-[#F4A261] border border-[#2D3142] text-[#2D3142] rounded-xs leading-none">
                         {tab.badge}
                       </span>
                     )}
                   </div>
 
-                  <span className="font-mono text-[9px] xs:text-[10px] tracking-tight leading-none">
+                  <span className="font-mono text-[10px] tracking-tight leading-none">
                     {tab.label}
                   </span>
                 </button>
@@ -262,7 +258,9 @@ export const NavigationTabs: React.FC<NavigationTabsProps> = ({
               }`}
             >
               <div className="relative mb-1">
-                {currentTab === 'music' ? (
+                {currentTab === 'sensory' ? (
+                  <Wind className="w-4 h-4 sm:w-5 sm:h-5 text-[#2D3142]" />
+                ) : currentTab === 'music' ? (
                   <Music className="w-4 h-4 sm:w-5 sm:h-5 text-[#2D3142]" />
                 ) : currentTab === 'cartridge' ? (
                   <HardDrive className="w-4 h-4 sm:w-5 sm:h-5 text-[#2D3142]" />
@@ -275,7 +273,9 @@ export const NavigationTabs: React.FC<NavigationTabsProps> = ({
               </div>
 
               <span className="font-mono text-[10px] tracking-tight leading-none">
-                {currentTab === 'music'
+                {currentTab === 'sensory'
+                  ? 'Calm'
+                  : currentTab === 'music'
                   ? 'Music'
                   : currentTab === 'cartridge'
                   ? 'Memory'
@@ -300,11 +300,11 @@ export const NavigationTabs: React.FC<NavigationTabsProps> = ({
             />
 
             {/* Bottom Drawer Card with comfortable margins and padding */}
-            <div className="w-full max-w-lg mx-auto bg-[#FAF8F5] border-t-3 border-x-2 border-[#2D3142] rounded-t-2xl p-5 pb-8 shadow-2xl animate-in slide-in-from-bottom duration-200">
+            <div className="w-full max-w-lg mx-auto bg-[#FAF8F5] border-t-3 border-x-2 border-[#2D3142] rounded-t-2xl p-4 sm:p-5 pb-8 shadow-2xl animate-in slide-in-from-bottom duration-200 max-h-[85vh] overflow-y-auto">
               {/* Header */}
-              <div className="flex items-center justify-between border-b-2 border-[#2D3142] pb-3 mb-4">
+              <div className="flex items-center justify-between border-b-2 border-[#2D3142] pb-3 mb-3">
                 <div className="flex items-center gap-2">
-                  <span className="font-mono text-xs font-bold px-2.5 py-1 bg-[#CADBFB] border border-[#2D3142] text-[#2D3142] rounded-md">
+                  <span className="font-mono text-xs font-bold px-2 py-0.5 bg-[#CADBFB] border border-[#2D3142] text-[#2D3142] rounded-xs">
                     MORE TOOLS
                   </span>
                   <span className="font-mono text-xs font-bold text-[#2D3142]">
@@ -325,12 +325,35 @@ export const NavigationTabs: React.FC<NavigationTabsProps> = ({
               </div>
 
               {/* Screens Grid */}
-              <div className="grid grid-cols-2 gap-3 mb-4">
-                {/* 1. Music Screen */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 mb-3">
+                {/* 1. Calm / Sensory Reset Screen */}
+                <button
+                  id="mobile-drawer-sensory-btn"
+                  onClick={() => handleTabClick('sensory')}
+                  className={`pixel-btn p-3 rounded-xl border-2 border-[#2D3142] text-left flex items-start gap-2.5 transition-all ${
+                    currentTab === 'sensory'
+                      ? 'bg-[#7FB685] font-bold pixel-shadow'
+                      : 'bg-[#F2EFE9] hover:bg-[#FAF8F5]'
+                  }`}
+                >
+                  <div className="w-8 h-8 rounded-lg bg-[#FAF8F5] border border-[#2D3142] flex items-center justify-center shrink-0 mt-0.5">
+                    <Wind className="w-4 h-4 text-[#2D3142]" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="font-mono text-xs font-bold text-[#2D3142]">
+                      CALM & RESET
+                    </div>
+                    <div className="font-sans text-[11px] text-[#2D3142]/70 leading-snug mt-0.5">
+                      Box breathing & sensory rest
+                    </div>
+                  </div>
+                </button>
+
+                {/* 2. Music Screen */}
                 <button
                   id="mobile-drawer-music-btn"
                   onClick={() => handleTabClick('music')}
-                  className={`pixel-btn p-3.5 rounded-xl border-2 border-[#2D3142] text-left flex items-start gap-3 transition-all ${
+                  className={`pixel-btn p-3 rounded-xl border-2 border-[#2D3142] text-left flex items-start gap-2.5 transition-all ${
                     currentTab === 'music'
                       ? 'bg-[#7FB685] font-bold pixel-shadow'
                       : 'bg-[#F2EFE9] hover:bg-[#FAF8F5]'
@@ -339,7 +362,7 @@ export const NavigationTabs: React.FC<NavigationTabsProps> = ({
                   <div className="w-8 h-8 rounded-lg bg-[#FAF8F5] border border-[#2D3142] flex items-center justify-center shrink-0 mt-0.5">
                     <Music className="w-4 h-4 text-[#2D3142]" />
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <div className="font-mono text-xs font-bold text-[#2D3142]">
                       MUSIC PLAYER
                     </div>
@@ -349,11 +372,11 @@ export const NavigationTabs: React.FC<NavigationTabsProps> = ({
                   </div>
                 </button>
 
-                {/* 2. Memory Cartridge Screen */}
+                {/* 3. Memory Cartridge Screen */}
                 <button
                   id="mobile-drawer-cartridge-btn"
                   onClick={() => handleTabClick('cartridge')}
-                  className={`pixel-btn p-3.5 rounded-xl border-2 border-[#2D3142] text-left flex items-start gap-3 transition-all ${
+                  className={`pixel-btn p-3 rounded-xl border-2 border-[#2D3142] text-left flex items-start gap-2.5 transition-all ${
                     currentTab === 'cartridge'
                       ? 'bg-[#7FB685] font-bold pixel-shadow'
                       : 'bg-[#F2EFE9] hover:bg-[#FAF8F5]'
@@ -362,7 +385,7 @@ export const NavigationTabs: React.FC<NavigationTabsProps> = ({
                   <div className="w-8 h-8 rounded-lg bg-[#FAF8F5] border border-[#2D3142] flex items-center justify-center shrink-0 mt-0.5">
                     <HardDrive className="w-4 h-4 text-[#2D3142]" />
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <div className="font-mono text-xs font-bold text-[#2D3142]">
                       CARTRIDGE LOG
                     </div>

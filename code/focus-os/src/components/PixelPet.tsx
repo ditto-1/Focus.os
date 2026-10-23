@@ -30,6 +30,29 @@ export const PixelPet: React.FC<PixelPetProps> = ({
   const currentStage = getCurrentPetStage(pet.id, pet.level);
   const nextStage = getNextPetStage(pet.id, pet.level);
 
+  // Custom stage sprite if user provided custom art
+  const currentCustomSprite =
+    pet.customSpriteStages?.[`stage${currentStage.stage}` as keyof typeof pet.customSpriteStages];
+
+  const renderActiveSprite = (extraProps = {}) => {
+    if (currentCustomSprite) {
+      return (
+        <img
+          src={currentCustomSprite}
+          alt={pet.name}
+          className="w-16 h-16 sm:w-20 sm:h-20 object-contain image-render-pixel filter drop-shadow-[2px_2px_0px_#2D3142]"
+          style={{ imageRendering: 'pixelated' }}
+        />
+      );
+    }
+    return currentStage.renderSprite({
+      isFocusActive,
+      mood: pet.mood,
+      level: pet.level,
+      ...extraProps,
+    });
+  };
+
   // Speeches based on state & species
   const speeches = isFocusActive
     ? speciesConfig.speeches.focusing
@@ -78,13 +101,9 @@ export const PixelPet: React.FC<PixelPetProps> = ({
                 id="mobile-pet-avatar-btn"
                 onClick={() => setIsMobileExpanded((prev) => !prev)}
                 title="Tap to expand companion creature stage"
-                className="w-9 h-9 bg-[#EBF3EC] hover:bg-[#CADBFB] border border-[#2D3142] rounded-md flex items-center justify-center shrink-0 cursor-pointer active:translate-y-0.5 transition-transform"
+                className="w-10 h-10 bg-[#EBF3EC] hover:bg-[#CADBFB] border border-[#2D3142] rounded-md flex items-center justify-center shrink-0 cursor-pointer active:translate-y-0.5 transition-transform overflow-hidden p-0.5 [&>svg]:w-full [&>svg]:h-full [&>img]:w-full [&>img]:h-full"
               >
-                {currentStage.renderSprite({
-                  isFocusActive,
-                  mood: pet.mood,
-                  level: pet.level,
-                })}
+                {renderActiveSprite()}
               </button>
 
               <div className="min-w-0">
@@ -124,12 +143,13 @@ export const PixelPet: React.FC<PixelPetProps> = ({
               >
                 {hasFood ? (
                   <>
-                    <Heart className="w-3 h-3 fill-[#8E4E14] text-[#8E4E14]" />
-                    <span>FEED {speciesConfig.foodEmoji} ({pet.berriesAvailable})</span>
+                    <Heart className="w-3 h-3 fill-[#8E4E14] text-[#8E4E14] shrink-0" />
+                    <span className="hidden xs:inline">FEED </span>
+                    <span>{speciesConfig.foodEmoji} ({pet.berriesAvailable})</span>
                   </>
                 ) : (
                   <>
-                    <Lock className="w-3 h-3 text-[#2D3142]/60" />
+                    <Lock className="w-3 h-3 text-[#2D3142]/60 shrink-0" />
                     <span>0 {speciesConfig.foodEmoji}</span>
                   </>
                 )}
@@ -205,12 +225,13 @@ export const PixelPet: React.FC<PixelPetProps> = ({
           <div className="flex items-center gap-2 flex-wrap">
             {onOpenPetSettings && (
               <button
+                type="button"
                 id="pet-card-change-btn"
                 onClick={onOpenPetSettings}
-                className="pixel-btn flex items-center gap-1 px-2 py-0.5 bg-[#FAF8F5] hover:bg-[#CADBFB] border border-[#2D3142] font-mono text-[10px] font-bold text-[#2D3142]"
+                className="pixel-btn flex items-center gap-1 px-2.5 py-1 bg-[#7FB685] hover:bg-[#A3CFAB] border border-[#2D3142] font-mono text-[10px] font-bold text-[#2D3142] rounded-xs pixel-shadow-sm"
               >
-                <RefreshCw className="w-3 h-3" />
-                <span>CHANGE PET</span>
+                <Sparkles className="w-3 h-3 text-[#2D3142]" />
+                <span>PET STUDIO & EVO</span>
               </button>
             )}
 
@@ -243,11 +264,7 @@ export const PixelPet: React.FC<PixelPetProps> = ({
                   isFocusActive ? 'scale-105 animate-pulse' : 'hover:scale-105'
                 }`}
               >
-                {currentStage.renderSprite({
-                  isFocusActive,
-                  mood: pet.mood,
-                  level: pet.level,
-                })}
+                {renderActiveSprite()}
               </div>
 
               {pet.level === 0 && !isFocusActive && (

@@ -96,6 +96,17 @@ const CLASSIC_MODES: Record<Exclude<FocusMode, 'quest'>, { label: string; minute
   },
 };
 
+const DEFAULT_QUEST_CONFIG: FocusQuestConfig = {
+  id: 'quest-default',
+  title: 'Focused Work Sprint',
+  estimatedMinutes: 45,
+  difficulty: 'Medium',
+  goalDescription: 'Deep focus and momentum',
+  phases: generateAdaptivePhases(45),
+  xpReward: 50,
+  petHappinessReward: 10,
+};
+
 export const FocusScreen: React.FC<FocusScreenProps> = ({
   soundEnabled,
   onSessionComplete,
@@ -127,19 +138,10 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
 
   // Quest State
   const [questConfig, setQuestConfig] = useState<FocusQuestConfig>(() => {
-    if (activeTask) return buildQuestFromTask(activeTask);
+    if (activeTask && !activeTask.completed) return buildQuestFromTask(activeTask);
     const firstActive = tasks.find((t) => !t.completed);
     if (firstActive) return buildQuestFromTask(firstActive);
-    return {
-      id: 'quest-default',
-      title: 'Finish DBMS assignment',
-      estimatedMinutes: 45,
-      difficulty: 'Medium',
-      goalDescription: 'Complete 3 subtasks',
-      phases: generateAdaptivePhases(45),
-      xpReward: 50,
-      petHappinessReward: 10,
-    };
+    return DEFAULT_QUEST_CONFIG;
   });
 
   // Track if Quest is actively in-progress
@@ -180,12 +182,22 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
 
   // Keep quest config synced when activeTask changes and no quest is currently running
   useEffect(() => {
-    if (!isQuestActive && activeTask) {
-      setQuestConfig(buildQuestFromTask(activeTask));
-      const firstPhase = generateAdaptivePhases(activeTask.estimatedMinutes || 45)[0];
-      setPhaseSecondsLeft((firstPhase?.minutes || 25) * 60);
-      setCurrentPhaseIndex(0);
-      setTotalQuestSecondsElapsed(0);
+    if (!isQuestActive) {
+      if (activeTask && !activeTask.completed) {
+        setQuestConfig(buildQuestFromTask(activeTask));
+        const firstPhase = generateAdaptivePhases(activeTask.estimatedMinutes || 45)[0];
+        setPhaseSecondsLeft((firstPhase?.minutes || 25) * 60);
+        setCurrentPhaseIndex(0);
+        setTotalQuestSecondsElapsed(0);
+      } else {
+        // Active task is completed or null:
+        // Do NOT keep any finished task in the quest! Once it's finished, IT'S DONE!
+        setQuestConfig(DEFAULT_QUEST_CONFIG);
+        const firstPhase = DEFAULT_QUEST_CONFIG.phases[0];
+        setPhaseSecondsLeft(firstPhase ? firstPhase.minutes * 60 : 25 * 60);
+        setCurrentPhaseIndex(0);
+        setTotalQuestSecondsElapsed(0);
+      }
     }
   }, [activeTask, isQuestActive]);
 
@@ -194,6 +206,27 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
 
   // Current stage sprite
   const currentStage = getCurrentPetStage(pet.id, pet.level);
+  const currentCustomSprite =
+    pet.customSpriteStages?.[`stage${currentStage.stage}` as keyof typeof pet.customSpriteStages];
+
+  const renderPetSprite = (extraProps = {}) => {
+    if (currentCustomSprite) {
+      return (
+        <img
+          src={currentCustomSprite}
+          alt={pet.name}
+          className="w-10 h-10 object-contain image-render-pixel filter drop-shadow-[1px_1px_0px_#2D3142]"
+          style={{ imageRendering: 'pixelated' }}
+        />
+      );
+    }
+    return currentStage.renderSprite({
+      isFocusActive: isTimerRunning,
+      mood: pet.mood,
+      level: pet.level,
+      ...extraProps,
+    });
+  };
 
   // Quest progress percentage
   const questProgressRatio =
@@ -286,8 +319,13 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
       subtasksTotal: taskSubtasks.length,
     });
 
+    const finishedTaskId = activeTask?.id;
+    // Clear active focus task immediately - once a task is finished, IT'S DONE!
+    onClearActiveTask();
+    setQuestConfig(DEFAULT_QUEST_CONFIG);
+
     // Award +50 XP, +10 Happiness (+2 treats), and Maintain Streak in App state
-    onQuestComplete(questConfig, totalMinutes, activeTask?.id);
+    onQuestComplete(questConfig, totalMinutes, finishedTaskId);
     setShowVictoryModal(true);
   };
 
@@ -303,7 +341,9 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
     setIsTimerRunning(false);
     setIsQuestActive(false);
     setCurrentPhaseIndex(0);
-    const firstPhase = questConfig.phases[0];
+    onClearActiveTask();
+    setQuestConfig(DEFAULT_QUEST_CONFIG);
+    const firstPhase = DEFAULT_QUEST_CONFIG.phases[0];
     setPhaseSecondsLeft(firstPhase ? firstPhase.minutes * 60 : 25 * 60);
     setTotalQuestSecondsElapsed(0);
   };
@@ -322,10 +362,12 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
 
     if (activeTask && onInterruptTask) {
       onInterruptTask(activeTask.id, elapsedMins, newRemainingMins);
+      onClearActiveTask();
     }
 
+    setQuestConfig(DEFAULT_QUEST_CONFIG);
     setCurrentPhaseIndex(0);
-    const firstPhase = questConfig.phases[0];
+    const firstPhase = DEFAULT_QUEST_CONFIG.phases[0];
     setPhaseSecondsLeft(firstPhase ? firstPhase.minutes * 60 : 25 * 60);
     setTotalQuestSecondsElapsed(0);
   };
@@ -537,9 +579,15 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
               </label>
               <select
                 id="quest-task-select"
-                value={activeTask?.id || ''}
+                value={activeTask && !activeTask.completed ? activeTask.id : ''}
                 onChange={(e) => {
-                  const selected = tasks.find((t) => t.id === e.target.value);
+                  const val = e.target.value;
+                  if (!val) {
+                    onClearActiveTask();
+                    setQuestConfig(DEFAULT_QUEST_CONFIG);
+                    return;
+                  }
+                  const selected = tasks.find((t) => t.id === val);
                   if (selected) {
                     playMechanicalClick(soundEnabled);
                     onSelectActiveTask(selected);
@@ -548,11 +596,20 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
                 }}
                 className="w-full flex-1 max-w-full sm:max-w-sm px-2 py-1.5 bg-[#FAF8F5] border border-[#2D3142] font-mono text-xs text-[#2D3142] focus:outline-none rounded-xs truncate"
               >
-                {tasks.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.title} ({t.estimatedMinutes}m) {t.completed ? '✓' : ''}
-                  </option>
-                ))}
+                {tasks.filter((t) => !t.completed).length === 0 ? (
+                  <option value="">No pending tasks • Free Focus Sprint</option>
+                ) : (
+                  <>
+                    <option value="">-- Choose a Task for this Quest --</option>
+                    {tasks
+                      .filter((t) => !t.completed)
+                      .map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.title} (~{t.remainingMinutes ?? t.estimatedMinutes}m)
+                        </option>
+                      ))}
+                  </>
+                )}
               </select>
             </div>
           </div>
@@ -560,29 +617,25 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
           {/* Partner & Specs Banner */}
           <div className="p-3 bg-[#F2EFE9] border border-[#2D3142] rounded-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
             {/* Mascot Readiness */}
-            <div className="flex items-center gap-2.5">
-              <div className="w-10 h-10 bg-[#FAF8F5] border border-[#2D3142] rounded-md flex items-center justify-center shrink-0">
-                {currentStage.renderSprite({
-                  isFocusActive: false,
-                  mood: pet.mood,
-                  level: pet.level,
-                })}
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-10 h-10 bg-[#FAF8F5] border border-[#2D3142] rounded-md flex items-center justify-center shrink-0 overflow-hidden p-0.5 [&>svg]:w-full [&>svg]:h-full [&>img]:w-full [&>img]:h-full">
+                {renderPetSprite({ isFocusActive: false })}
               </div>
-              <div>
+              <div className="min-w-0">
                 <div className="font-mono text-xs font-bold text-[#2D3142] flex items-center gap-1.5">
                   <span>🐾 Pixel Pet: Ready</span>
-                  <span className="text-[10px] px-1 bg-[#7FB685] border border-[#2D3142] rounded-xs">
+                  <span className="text-[10px] px-1 bg-[#7FB685] border border-[#2D3142] rounded-xs shrink-0">
                     {pet.name} Lv.{pet.level}
                   </span>
                 </div>
-                <p className="font-sans text-[11px] text-[#2D3142]/75 italic mt-0.5 line-clamp-1">
+                <p className="font-sans text-[11px] text-[#2D3142]/75 italic mt-0.5 line-clamp-1 truncate">
                   &quot;{getPetDialogue()}&quot;
                 </p>
               </div>
             </div>
 
             {/* Goal badge */}
-            <div className="font-mono text-xs font-bold text-[#2D3142] bg-[#FAF8F5] px-2.5 py-1 border border-[#2D3142] rounded-xs shrink-0">
+            <div className="font-mono text-xs font-bold text-[#2D3142] bg-[#FAF8F5] px-2.5 py-1 border border-[#2D3142] rounded-xs shrink-0 max-w-full truncate">
               🎯 Goal: {questConfig.goalDescription}
             </div>
           </div>
@@ -622,40 +675,6 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
             </div>
           </div>
 
-          {/* Subtasks if present */}
-          {activeTask && activeTask.subtasks.length > 0 && (
-            <div className="pt-2.5 border-t border-[#2D3142]/20 space-y-2">
-              <div className="font-mono text-[11px] font-bold text-[#2D3142]/80 flex items-center justify-between">
-                <span>Subtasks ({activeTask.subtasks.filter((s) => s.completed).length}/{activeTask.subtasks.length} done)</span>
-                <span className="text-[10px] text-[#2D3142]/60 font-sans">Tap row to check</span>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {activeTask.subtasks.map((sub) => (
-                  <button
-                    type="button"
-                    key={sub.id}
-                    onClick={() => {
-                      if (!sub.completed) playQuestComplete(soundEnabled);
-                      else playMechanicalClick(soundEnabled);
-                      onToggleSubtask(activeTask.id, sub.id);
-                    }}
-                    className={`pixel-btn min-h-[44px] w-full text-left flex items-center gap-2.5 px-3 py-2 border border-[#2D3142] text-xs font-sans rounded-xs transition-colors ${
-                      sub.completed ? 'bg-[#E4DFD5]/50 text-[#2D3142]/60' : 'bg-[#FAF8F5] hover:bg-[#F2EFE9]'
-                    }`}
-                  >
-                    <span className={`w-5 h-5 rounded-xs border-2 border-[#2D3142] flex items-center justify-center shrink-0 ${
-                      sub.completed ? 'bg-[#7FB685] text-[#2D3142]' : 'bg-[#FAF8F5]'
-                    }`}>
-                      {sub.completed && <Check className="w-3.5 h-3.5 stroke-[3]" />}
-                    </span>
-                    <span className={`truncate flex-1 font-medium ${sub.completed ? 'line-through' : ''}`}>
-                      {sub.title}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
 
           {/* Sound Toggles & Primary Start Button */}
           <div className="pt-2 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
@@ -701,10 +720,11 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
               type="button"
               id="launch-focus-quest-btn"
               onClick={handleLaunchQuest}
-              className="pixel-btn pixel-btn-lg min-h-[48px] w-full sm:w-auto flex items-center justify-center gap-2.5 px-6 py-3 bg-[#7FB685] hover:bg-[#A3CFAB] border-2 border-[#2D3142] font-mono text-xs sm:text-sm font-bold text-[#2D3142] pixel-shadow rounded-xs text-center"
+              className="pixel-btn pixel-btn-lg min-h-[48px] w-full sm:w-auto flex items-center justify-center gap-2 px-3 sm:px-6 py-2.5 sm:py-3 bg-[#7FB685] hover:bg-[#A3CFAB] border-2 border-[#2D3142] font-mono text-xs sm:text-sm font-bold text-[#2D3142] pixel-shadow rounded-xs text-center"
             >
               <Play className="w-4 h-4 fill-current shrink-0" />
-              <span>START FOCUS SPRINT ({questConfig.phases[0]?.minutes || 25}M)</span>
+              <span className="xs:hidden">START SPRINT ({questConfig.phases[0]?.minutes || 25}M)</span>
+              <span className="hidden xs:inline">START FOCUS SPRINT ({questConfig.phases[0]?.minutes || 25}M)</span>
             </button>
           </div>
         </div>
@@ -760,11 +780,11 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
               <div className="flex items-center gap-2 text-[#BA1A1A] font-mono text-xs font-bold">
                 <span>⚠️ Pausing or ending session early?</span>
               </div>
-              <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full sm:w-auto">
                 <button
                   type="button"
                   onClick={() => setShowAbortConfirm(false)}
-                  className="pixel-btn min-h-[38px] flex-1 md:flex-initial px-3 py-1.5 bg-[#FAF8F5] border-2 border-[#2D3142] font-mono text-xs font-bold text-[#2D3142] rounded-xs"
+                  className="pixel-btn min-h-[38px] px-3 py-1.5 bg-[#FAF8F5] border-2 border-[#2D3142] font-mono text-xs font-bold text-[#2D3142] rounded-xs text-center"
                 >
                   Keep Focusing
                 </button>
@@ -773,7 +793,7 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
                     type="button"
                     id="interrupt-and-save-btn"
                     onClick={handleInterruptQuest}
-                    className="pixel-btn min-h-[38px] flex-1 md:flex-initial px-3 py-1.5 bg-[#F8C390] hover:bg-[#F4A261] border-2 border-[#2D3142] font-mono text-xs font-bold text-[#2D3142] rounded-xs"
+                    className="pixel-btn min-h-[38px] px-3 py-1.5 bg-[#F8C390] hover:bg-[#F4A261] border-2 border-[#2D3142] font-mono text-xs font-bold text-[#2D3142] rounded-xs text-center"
                     title="Save elapsed progress and recalculate adaptive schedule"
                   >
                     ⏸ Interrupt & Save
@@ -782,7 +802,7 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
                 <button
                   type="button"
                   onClick={handleAbortQuestConfirmed}
-                  className="pixel-btn min-h-[38px] flex-1 md:flex-initial px-3 py-1.5 bg-[#BA1A1A] text-white border-2 border-[#2D3142] font-mono text-xs font-bold rounded-xs"
+                  className="pixel-btn min-h-[38px] px-3 py-1.5 bg-[#BA1A1A] text-white border-2 border-[#2D3142] font-mono text-xs font-bold rounded-xs text-center"
                 >
                   Discard Sprint
                 </button>
@@ -916,11 +936,10 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
 
           {/* Pet Companion Live Reaction Banner */}
           <div className="p-3 bg-[#F2EFE9] border border-[#2D3142] rounded-xs flex items-center gap-3">
-            <div className="w-10 h-10 sm:w-11 sm:h-11 bg-[#FAF8F5] border border-[#2D3142] rounded-md flex items-center justify-center shrink-0">
-              {currentStage.renderSprite({
+            <div className="w-10 h-10 sm:w-11 sm:h-11 bg-[#FAF8F5] border border-[#2D3142] rounded-md flex items-center justify-center shrink-0 overflow-hidden p-0.5 [&>svg]:w-full [&>svg]:h-full [&>img]:w-full [&>img]:h-full">
+              {renderPetSprite({
                 isFocusActive: isTimerRunning,
                 mood: isTimerRunning ? 'focusing' : 'happy',
-                level: pet.level,
               })}
             </div>
 
@@ -943,6 +962,16 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
               <div className="font-mono text-[11px] font-bold text-[#2D3142]/80 flex items-center justify-between">
                 <span>Subtasks ({activeTask.subtasks.filter((s) => s.completed).length}/{activeTask.subtasks.length} done)</span>
                 <span className="text-[10px] text-[#2D3142]/60 font-sans">Tap row to check off</span>
+              </div>
+              <div className="w-full bg-[#E4DFD5] h-1.5 rounded-full overflow-hidden border border-[#2D3142]/30">
+                <div
+                  className="bg-[#7FB685] h-full transition-all duration-300"
+                  style={{
+                    width: `${Math.round(
+                      (activeTask.subtasks.filter((s) => s.completed).length / activeTask.subtasks.length) * 100
+                    )}%`,
+                  }}
+                />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -1047,15 +1076,17 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
                 type="button"
                 id="quest-skip-phase-btn"
                 onClick={handleAdvancePhase}
-                className="pixel-btn min-h-[44px] px-2 sm:px-4 py-2.5 bg-[#CADBFB] hover:bg-[#B4C5E4] border-2 border-[#2D3142] font-mono text-xs sm:text-sm font-bold text-[#2D3142] rounded-xs text-center"
+                className="pixel-btn min-h-[44px] px-2 sm:px-4 py-2.5 bg-[#CADBFB] hover:bg-[#B4C5E4] border-2 border-[#2D3142] font-mono text-xs sm:text-sm font-bold text-[#2D3142] rounded-xs text-center flex items-center justify-center gap-1.5"
               >
                 {currentPhaseIndex < questConfig.phases.length - 1 ? (
                   <>
-                    <span className="sm:hidden">Next →</span>
-                    <span className="hidden sm:inline">Next Phase →</span>
+                    <FastForward className="w-3.5 h-3.5 text-[#2D3142] shrink-0" />
+                    <span className="sm:hidden">Forward</span>
+                    <span className="hidden sm:inline">Forward Phase</span>
                   </>
                 ) : (
                   <>
+                    <CheckCircle2 className="w-3.5 h-3.5 text-[#35693F] shrink-0" />
                     <span className="sm:hidden">Finish</span>
                     <span className="hidden sm:inline">Finish Quest</span>
                   </>
@@ -1264,10 +1295,11 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
                 onClick={() => {
                   playMechanicalClick(soundEnabled);
                   setShowVictoryModal(false);
+                  onClearActiveTask();
                 }}
                 className="flex-1 pixel-btn px-3 py-2 bg-[#7FB685] hover:bg-[#A3CFAB] border-2 border-[#2D3142] font-mono text-xs font-bold text-[#2D3142] text-center rounded-xs"
               >
-                ⚔️ NEXT QUEST
+                ⚔️ ONWARD QUEST
               </button>
             </div>
           </div>

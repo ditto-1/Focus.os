@@ -72,9 +72,11 @@ export function calculateQuestDifficulty(estimatedMinutes: number, staminaPoints
 }
 
 export function buildQuestFromTask(task: TaskItem): FocusQuestConfig {
-  const estimated = task.estimatedMinutes || 45;
-  const difficulty = calculateQuestDifficulty(estimated, task.staminaPoints);
-  const phases = generateAdaptivePhases(estimated);
+  const duration = (task.remainingMinutes !== undefined && task.remainingMinutes > 0)
+    ? task.remainingMinutes
+    : (task.estimatedMinutes || 45);
+  const difficulty = calculateQuestDifficulty(duration, task.staminaPoints);
+  const phases = generateAdaptivePhases(duration);
 
   let goalDescription = 'Conquer task objectives';
   if (task.subtasks.length > 0) {
@@ -87,7 +89,7 @@ export function buildQuestFromTask(task: TaskItem): FocusQuestConfig {
     id: `quest-${task.id}-${Date.now()}`,
     taskId: task.id,
     title: task.title,
-    estimatedMinutes: estimated,
+    estimatedMinutes: duration,
     difficulty,
     goalDescription,
     phases,

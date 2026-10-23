@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   X,
   Type,
@@ -21,6 +21,7 @@ import {
 } from '../types';
 import { PET_SPECIES_CONFIGS, getCurrentPetStage } from '../data/petEvolutions';
 import { playMechanicalClick, playChiptuneBeep } from '../utils/audio';
+import { CustomPetStudio } from './CustomPetStudio';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -33,6 +34,7 @@ interface SettingsModalProps {
   onToggleSound: () => void;
   ambientNoise: boolean;
   onToggleAmbient: () => void;
+  initialTab?: 'fonts' | 'pet' | 'rewards' | 'sound';
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -46,9 +48,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onToggleSound,
   ambientNoise,
   onToggleAmbient,
+  initialTab = 'fonts',
 }) => {
-  const [activeTab, setActiveTab] = useState<'fonts' | 'pet' | 'rewards' | 'sound'>('fonts');
+  const [activeTab, setActiveTab] = useState<'fonts' | 'pet' | 'rewards' | 'sound'>(initialTab);
   const [petNameInput, setPetNameInput] = useState(pet.name);
+
+  // Sync initialTab when modal opens
+  useEffect(() => {
+    if (isOpen) {
+      setActiveTab(initialTab);
+      setPetNameInput(pet.name);
+    }
+  }, [isOpen, initialTab, pet.name]);
 
   if (!isOpen) return null;
 
@@ -396,7 +407,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             : 'bg-[#F2EFE9] hover:bg-[#FAF8F5]'
                         }`}
                       >
-                        <div className="w-12 h-12 flex items-center justify-center my-1">
+                        <div className="w-12 h-12 flex items-center justify-center my-1 overflow-hidden p-0.5 [&>svg]:w-full [&>svg]:h-full [&>img]:w-full [&>img]:h-full">
                           {stage.renderSprite({ isFocusActive: false, mood: 'happy', level: pet.level })}
                         </div>
                         <span className="font-mono text-xs font-bold text-[#2D3142] capitalize truncate w-full">
@@ -463,7 +474,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             : 'bg-[#E4DFD5]/50 opacity-60'
                         }`}
                       >
-                        <div className="w-14 h-14 bg-[#FAF8F5] border border-[#2D3142] rounded-lg flex items-center justify-center shrink-0">
+                        <div className="w-14 h-14 bg-[#FAF8F5] border border-[#2D3142] rounded-lg flex items-center justify-center shrink-0 overflow-hidden p-1 [&>svg]:w-full [&>svg]:h-full [&>img]:w-full [&>img]:h-full">
                           {stg.renderSprite({ isFocusActive: false, mood: 'happy', level: pet.level })}
                         </div>
 
@@ -494,6 +505,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     );
                   })}
                 </div>
+              </div>
+
+              {/* Custom Pet Drawing Studio */}
+              <div className="pt-2 border-t-2 border-[#2D3142]/20">
+                <CustomPetStudio
+                  customSpriteStages={pet.customSpriteStages}
+                  onSaveStageArt={(stage, dataUrl) => {
+                    const currentStages = pet.customSpriteStages || {};
+                    onUpdatePet({
+                      customSpriteStages: {
+                        ...currentStages,
+                        [`stage${stage}`]: dataUrl,
+                      },
+                    });
+                  }}
+                  soundEnabled={soundEnabled}
+                />
               </div>
             </div>
           )}

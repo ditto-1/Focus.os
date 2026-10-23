@@ -103,7 +103,7 @@ async function startServer() {
         dailyGoalMinutes: Number(dailyGoalMinutes) || 45,
       });
 
-      // Generate cryptographically random session token and store in database
+      // Generate cryptographically random session token and store hashed token in database
       const userAgent = req.headers['user-agent'] || undefined;
       const { token } = db.createSession(newUser.id, userAgent);
 
@@ -113,6 +113,15 @@ async function startServer() {
         message: 'Account created and secured successfully with crypto.scrypt!',
       });
     } catch (err: any) {
+      if (err && (err.code === 'SQLITE_CONSTRAINT' || String(err.message).includes('UNIQUE constraint failed'))) {
+        res.status(409).json({
+          error: 'An account with that username or email already exists.',
+          details: {
+            username: 'Username or email is already registered.',
+          },
+        });
+        return;
+      }
       console.error('Registration database error:', err);
       res.status(500).json({ error: 'Internal server error while creating account.' });
     }

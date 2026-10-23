@@ -105,16 +105,8 @@ export async function hashPassword(password: string): Promise<{ salt: string; ha
 }
 
 /**
- * Synchronous hash password helper using crypto.scryptSync
- */
-export function hashPasswordSync(password: string): { salt: string; hash: string } {
-  const salt = crypto.randomBytes(16).toString('hex');
-  const hash = crypto.scryptSync(password, salt, 64).toString('hex');
-  return { salt, hash };
-}
-
-/**
- * Timing-safe password verification using async crypto.scrypt to protect against timing attacks
+ * Timing-safe password verification using async crypto.scrypt to protect against timing attacks.
+ * Assures constant-time comparison even on mismatching lengths.
  */
 export async function verifyPassword(
   password: string,
@@ -134,30 +126,18 @@ export async function verifyPassword(
 }
 
 /**
- * Synchronous timing-safe password verification using crypto.scryptSync
+ * Generate cryptographically random 256-bit raw session token (returned to client)
  */
-export function verifyPasswordSync(
-  password: string,
-  salt: string,
-  expectedHash: string
-): boolean {
-  try {
-    const actualHash = crypto.scryptSync(password, salt, 64);
-    const expectedBuf = Buffer.from(expectedHash, 'hex');
-    if (actualHash.length !== expectedBuf.length) {
-      return false;
-    }
-    return crypto.timingSafeEqual(actualHash, expectedBuf);
-  } catch {
-    return false;
-  }
+export function generateSessionToken(): string {
+  return crypto.randomBytes(32).toString('hex'); // 64 hex characters (256 bits)
 }
 
 /**
- * Generate cryptographically random 256-bit session token
+ * Compute SHA-256 hash of a session token for secure database storage.
+ * The database never stores the raw bearer token.
  */
-export function generateSessionToken(): string {
-  return crypto.randomBytes(32).toString('hex'); // 64 hex characters
+export function hashSessionToken(rawToken: string): string {
+  return crypto.createHash('sha256').update(rawToken).digest('hex');
 }
 
 // ---------------------------------------------------------------------------
@@ -203,11 +183,11 @@ export function validateRegistrationInput(body: any): ValidationResult {
     errors.email = 'Please provide a valid email address.';
   }
 
-  // Password validation: at least 6 characters
+  // Password validation: at least 12 characters
   if (!password) {
     errors.password = 'Password is required.';
-  } else if (password.length < 6) {
-    errors.password = 'Password must be at least 6 characters long.';
+  } else if (password.length < 12) {
+    errors.password = 'Password must be at least 12 characters long.';
   } else if (password.length > 128) {
     errors.password = 'Password cannot exceed 128 characters.';
   }
@@ -286,7 +266,7 @@ export class DatabaseService {
       );
 
       CREATE TABLE IF NOT EXISTS sessions (
-        token TEXT PRIMARY KEY,
+        token_hash TEXT PRIMARY KEY,
         user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
         created_at INTEGER NOT NULL,
         expires_at INTEGER NOT NULL,
@@ -295,6 +275,31 @@ export class DatabaseService {
 
       CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);
       CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions(expires_at);
+    `);
+
+    // Migration safety: if an existing DB had token column instead of token_hash
+    try {
+      const tableInfo = this.db.prepare("PRAGMA table_info(sessions)").all() as Array<{ name: string }>;
+      const hasTokenCol = tableInfo.some((col) => col.name === 'token');
+      const hasTokenHashCol = tableInfo.some((col) => col.name === 'token_hash');
+      if (hasTokenCol && !hasTokenHashCol) {
+        this.db.exec(`
+          ALTER TABLE sessions RENAME TO sessions_old;
+          CREATE TABLE sessions (
+            token_hash TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            created_at INTEGER NOT NULL,
+            expires_at INTEGER NOT NULL,
+            user_agent TEXT
+          );
+          DROP TABLE sessions_old;
+        `);
+      }
+    } catch {
+      // Ignore migration errors if table is already current
+    }
+
+    this.db.exec(`
 
       CREATE TABLE IF NOT EXISTS tasks (
         id TEXT PRIMARY KEY,
@@ -358,7 +363,7 @@ export class DatabaseService {
     `);
   }
 
-  private seedDemoUsers(): void {
+  private async seedDemoUsers(): Promise<void> {
     const demoUsers = [
       {
         id: 'usr-demo-0',
@@ -398,7 +403,7 @@ export class DatabaseService {
     for (const demo of demoUsers) {
       const existing = checkStmt.get(demo.id);
       if (!existing) {
-        const { salt, hash } = hashPasswordSync(demo.password);
+        const { salt, hash } = await hashPassword(demo.password);
         const now = Date.now();
         insertStmt.run(
           demo.id,
@@ -467,40 +472,6 @@ export class DatabaseService {
     };
   }
 
-  public createUserSync(params: {
-    username: string;
-    name: string;
-    email: string;
-    password: string;
-    studyMajor?: string;
-    dailyGoalMinutes?: number;
-  }): SafeUser {
-    const id = `usr-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
-    const cleanUsername = params.username.trim().toLowerCase();
-    const cleanEmail = params.email.trim().toLowerCase();
-    const { salt, hash } = hashPasswordSync(params.password);
-    const now = Date.now();
-    const major = params.studyMajor ? params.studyMajor.trim() : 'General Studies';
-    const goal = Number(params.dailyGoalMinutes) || 45;
-
-    const stmt = this.db.prepare(`
-      INSERT INTO users (id, username, name, email, password_hash, password_salt, study_major, daily_goal_minutes, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-
-    stmt.run(id, cleanUsername, params.name.trim(), cleanEmail, hash, salt, major, goal, now, now);
-
-    return {
-      id,
-      username: cleanUsername,
-      name: params.name.trim(),
-      email: cleanEmail,
-      studyMajor: major,
-      dailyGoalMinutes: goal,
-      createdAt: now,
-    };
-  }
-
   public toSafeUser(user: UserRecord): SafeUser {
     return {
       id: user.id,
@@ -524,41 +495,43 @@ export class DatabaseService {
   }
 
   // -------------------------------------------------------------------------
-  // Session Management
+  // Session Management (Token Hashing)
   // -------------------------------------------------------------------------
 
   public createSession(userId: string, userAgent?: string, durationDays = 30): { token: string; expiresAt: number } {
-    const token = generateSessionToken();
+    const rawToken = generateSessionToken();
+    const tokenHash = hashSessionToken(rawToken);
     const now = Date.now();
     const expiresAt = now + durationDays * 24 * 60 * 60 * 1000;
 
     const stmt = this.db.prepare(`
-      INSERT INTO sessions (token, user_id, created_at, expires_at, user_agent)
+      INSERT INTO sessions (token_hash, user_id, created_at, expires_at, user_agent)
       VALUES (?, ?, ?, ?, ?)
     `);
 
-    stmt.run(token, userId, now, expiresAt, userAgent || null);
+    stmt.run(tokenHash, userId, now, expiresAt, userAgent || null);
 
-    return { token, expiresAt };
+    return { token: rawToken, expiresAt };
   }
 
-  public validateSession(token: string): SafeUser | null {
-    if (!token || typeof token !== 'string') return null;
+  public validateSession(rawToken: string): SafeUser | null {
+    if (!rawToken || typeof rawToken !== 'string') return null;
 
+    const tokenHash = hashSessionToken(rawToken);
     const stmt = this.db.prepare(`
-      SELECT s.token, s.expires_at, u.*
+      SELECT s.token_hash, s.expires_at, u.*
       FROM sessions s
       JOIN users u ON s.user_id = u.id
-      WHERE s.token = ?
+      WHERE s.token_hash = ?
     `);
 
-    const row = stmt.get(token) as any;
+    const row = stmt.get(tokenHash) as any;
     if (!row) return null;
 
     const now = Date.now();
     if (row.expires_at < now) {
-      // Session expired, delete it
-      this.deleteSession(token);
+      // Session expired, delete it using the hash
+      this.deleteSession(rawToken);
       return null;
     }
 
@@ -573,9 +546,11 @@ export class DatabaseService {
     };
   }
 
-  public deleteSession(token: string): boolean {
-    const stmt = this.db.prepare('DELETE FROM sessions WHERE token = ?');
-    stmt.run(token);
+  public deleteSession(rawToken: string): boolean {
+    if (!rawToken) return false;
+    const tokenHash = hashSessionToken(rawToken);
+    const stmt = this.db.prepare('DELETE FROM sessions WHERE token_hash = ?');
+    stmt.run(tokenHash);
     return true;
   }
 
@@ -667,6 +642,7 @@ export class DatabaseService {
         last_interruption_elapsed = excluded.last_interruption_elapsed,
         notes = excluded.notes,
         updated_at = excluded.updated_at
+      WHERE tasks.user_id = excluded.user_id
     `);
 
     taskStmt.run(
@@ -761,6 +737,7 @@ export class DatabaseService {
         streak = excluded.streak,
         completed_today = excluded.completed_today,
         stamina_reward = excluded.stamina_reward
+      WHERE routines.user_id = excluded.user_id
     `);
 
     stmt.run(

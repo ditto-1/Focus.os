@@ -154,6 +154,12 @@ export interface PetState {
   berriesAvailable: number;
   berriesFed: number;
   totalWorkExpEarned?: number;
+  customSpriteStages?: {
+    stage1?: string; // data URL or pixel SVG string
+    stage2?: string;
+    stage3?: string;
+    stage4?: string;
+  };
 }
 
 export type FontFamilyOption = 'default' | 'mono' | 'lexend' | 'arcade' | 'dyslexic';

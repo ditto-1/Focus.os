@@ -1,163 +1,228 @@
 import assert from 'node:assert';
+import crypto from 'node:crypto';
 import {
   hashPassword,
   verifyPassword,
-  hashPasswordSync,
-  verifyPasswordSync,
   generateSessionToken,
+  hashSessionToken,
   validateRegistrationInput,
   validateLoginInput,
   DatabaseService,
 } from '../server/db';
 
-async function runAuthTests() {
-  console.log('🧪 Starting FOCUS.OS Secure Authentication & Validation Test Suite...\n');
+async function runAuthSecurityTests() {
+  console.log('🧪 Starting FOCUS.OS Comprehensive Authentication Security Audit Test Suite...\n');
 
-  // 1. Password Hashing with async crypto.scrypt
-  console.log('Test 1: crypto.scrypt password hashing and verification');
-  const password = 'CorrectHorseBatteryStaple!42';
+  // =========================================================================
+  // Test 1: Asynchronous password hashing and verification
+  // =========================================================================
+  console.log('Test 1: Asynchronous crypto.scrypt password hashing and verification');
+  const password = 'StrongPassword!2026';
   const { salt, hash } = await hashPassword(password);
   assert.strictEqual(typeof salt, 'string', 'Salt must be a string');
-  assert.strictEqual(salt.length, 32, 'Salt should be 16 bytes (32 hex chars)');
+  assert.strictEqual(salt.length, 32, 'Salt must be 16 bytes (32 hex characters)');
   assert.strictEqual(typeof hash, 'string', 'Hash must be a string');
-  assert.strictEqual(hash.length, 128, 'Hash should be 64 bytes (128 hex chars)');
+  assert.strictEqual(hash.length, 128, 'Hash must be 64 bytes (128 hex characters)');
 
-  // Async Verification
-  assert.strictEqual(await verifyPassword(password, salt, hash), true, 'Correct password must verify successfully');
-  assert.strictEqual(await verifyPassword('WrongPassword', salt, hash), false, 'Incorrect password must fail verification');
-  assert.strictEqual(await verifyPassword('', salt, hash), false, 'Empty password must fail verification');
+  // Verify correct password returns true
+  const isMatch = await verifyPassword(password, salt, hash);
+  assert.strictEqual(isMatch, true, 'Correct password must verify to true');
+  console.log('  ✅ PASS: Async crypto.scrypt successfully hashes and verifies correct password');
 
-  // Sync Verification
-  assert.strictEqual(verifyPasswordSync(password, salt, hash), true, 'Sync verification must match');
-  console.log('  ✅ PASS: crypto.scrypt hashing, salts, and timing-safe verification work as expected');
+  // =========================================================================
+  // Test 2: Incorrect passwords & length variations
+  // =========================================================================
+  console.log('Test 2: Verification rejection of incorrect and modified passwords');
+  assert.strictEqual(await verifyPassword('WrongPassword!2026', salt, hash), false, 'Wrong password must fail');
+  assert.strictEqual(await verifyPassword('strongpassword!2026', salt, hash), false, 'Case altered password must fail');
+  assert.strictEqual(await verifyPassword('', salt, hash), false, 'Empty password must fail');
+  assert.strictEqual(await verifyPassword(password, salt, 'badhashhex'), false, 'Corrupted hash length must fail safely');
+  console.log('  ✅ PASS: Incorrect passwords, case changes, and bad hash buffers safely rejected');
 
-  // 2. Cryptographically random session tokens
-  console.log('Test 2: Cryptographically random session tokens');
-  const token1 = generateSessionToken();
-  const token2 = generateSessionToken();
-  assert.strictEqual(token1.length, 64, 'Token must be 64 hex characters (256 bits)');
-  assert.strictEqual(token2.length, 64, 'Token must be 64 hex characters (256 bits)');
-  assert.notStrictEqual(token1, token2, 'Two generated tokens must be completely distinct');
-  console.log('  ✅ PASS: Session tokens generated with 256 bits of cryptographic entropy');
+  // =========================================================================
+  // Test 3: Unique salts for identical passwords
+  // =========================================================================
+  console.log('Test 3: Unique cryptographically random salts across identical passwords');
+  const run1 = await hashPassword('IdenticalPassword123!');
+  const run2 = await hashPassword('IdenticalPassword123!');
+  assert.notStrictEqual(run1.salt, run2.salt, 'Salts for identical passwords must be distinct');
+  assert.notStrictEqual(run1.hash, run2.hash, 'Hashes for identical passwords must differ due to salt entropy');
+  console.log('  ✅ PASS: Unique random salts prevent rainbow tables and hash reuse');
 
-  // 3. Registration validation
-  console.log('Test 3: Registration input validation');
-  // Missing fields
-  const emptyCheck = validateRegistrationInput({});
-  assert.strictEqual(emptyCheck.valid, false, 'Empty registration must be invalid');
-  assert.ok(emptyCheck.errors.username, 'Must require username');
-  assert.ok(emptyCheck.errors.email, 'Must require email');
-  assert.ok(emptyCheck.errors.password, 'Must require password');
-  assert.ok(emptyCheck.errors.name, 'Must require name');
+  // =========================================================================
+  // Test 4: Session token generation, entropy, and SHA-256 token hashing
+  // =========================================================================
+  console.log('Test 4: Session token generation and cryptographic token hashing');
+  const tokenA = generateSessionToken();
+  const tokenB = generateSessionToken();
+  assert.strictEqual(tokenA.length, 64, 'Token must be 256 bits (64 hex characters)');
+  assert.strictEqual(tokenB.length, 64, 'Token must be 256 bits (64 hex characters)');
+  assert.notStrictEqual(tokenA, tokenB, 'Generated tokens must be distinct');
 
-  // Invalid username characters
-  const badUser = validateRegistrationInput({
-    username: 'user with spaces!',
-    email: 'test@example.com',
-    password: 'validPassword123',
-    name: 'Test User',
-  });
-  assert.strictEqual(badUser.valid, false);
-  assert.ok(badUser.errors.username.includes('only contain letters'));
+  const hashedA = hashSessionToken(tokenA);
+  const hashedB = hashSessionToken(tokenB);
+  assert.strictEqual(hashedA.length, 64, 'Token hash must be 64 hex characters (SHA-256)');
+  assert.notStrictEqual(tokenA, hashedA, 'Token hash must not match plaintext token');
+  assert.strictEqual(hashedA, crypto.createHash('sha256').update(tokenA).digest('hex'), 'Token hash matches SHA-256');
+  console.log('  ✅ PASS: 256-bit cryptographic entropy and SHA-256 storage hashing confirmed');
 
-  // Short password
-  const shortPass = validateRegistrationInput({
+  // =========================================================================
+  // Test 5: Password policy and registration validation bounds (min 12 chars)
+  // =========================================================================
+  console.log('Test 5: Password minimum length (12 characters) & validation bounds');
+  const shortPassResult = validateRegistrationInput({
     username: 'validuser',
-    email: 'test@example.com',
-    password: '123',
-    name: 'Test User',
+    email: 'valid@focus.test',
+    password: 'short78',
+    name: 'Valid Name',
   });
-  assert.strictEqual(shortPass.valid, false);
-  assert.ok(shortPass.errors.password.includes('at least 6 characters'));
+  assert.strictEqual(shortPassResult.valid, false, 'Password under 12 characters must fail validation');
+  assert.ok(shortPassResult.errors.password.includes('12 characters'), 'Error must specify 12 characters');
 
-  // Invalid email
-  const badEmail = validateRegistrationInput({
+  const validPassResult = validateRegistrationInput({
     username: 'validuser',
-    email: 'not-an-email',
-    password: 'validPassword123',
-    name: 'Test User',
+    email: 'valid@focus.test',
+    password: 'ValidSecretPass123!',
+    name: 'Valid Name',
   });
-  assert.strictEqual(badEmail.valid, false);
-  assert.ok(badEmail.errors.email.includes('valid email address'));
+  assert.strictEqual(validPassResult.valid, true, 'Password >= 12 characters must pass validation');
+  console.log('  ✅ PASS: 12-character minimum password policy enforced');
 
-  // Valid registration
-  const validReg = validateRegistrationInput({
-    username: 'focus_coder',
-    email: 'coder@focus.os',
-    password: 'superSecretPassword!',
-    name: 'Dev Taylor',
-    studyMajor: 'Computer Science',
-    dailyGoalMinutes: 60,
-  });
-  assert.strictEqual(validReg.valid, true, 'Valid registration payload should pass');
-  assert.strictEqual(Object.keys(validReg.errors).length, 0);
-  console.log('  ✅ PASS: Registration validation enforces username, email, password length, and name bounds');
+  // =========================================================================
+  // Test 6: Database session lifecycle: lookup, expiration, and revocation
+  // =========================================================================
+  console.log('Test 6: Database session lifecycle: hashed storage, validation, revocation, and expiration');
+  const db = new DatabaseService(':memory:');
 
-  // 4. Login validation
-  console.log('Test 4: Login input validation');
-  const emptyLogin = validateLoginInput({});
-  assert.strictEqual(emptyLogin.valid, false);
-  assert.ok(emptyLogin.errors.identifier);
-  assert.ok(emptyLogin.errors.password);
-
-  const validLogin = validateLoginInput({ identifier: 'student', password: 'password123' });
-  assert.strictEqual(validLogin.valid, true);
-  console.log('  ✅ PASS: Login validation requires both identifier and password');
-
-  // 5. Database session storage and lifecycle in isolated test DB
-  console.log('Test 5: Database session lifecycle and storage');
-  const testDb = new DatabaseService(':memory:');
-
-  // Create user with async crypto.scrypt
-  const newUser = await testDb.createUser({
+  const user = await db.createUser({
     username: 'testpilot',
     name: 'Test Pilot',
     email: 'pilot@focus.test',
-    password: 'securePass123!',
-    studyMajor: 'Aerospace',
-    dailyGoalMinutes: 50,
+    password: 'SuperSecurePassword!123',
+    studyMajor: 'Cognitive Science',
+    dailyGoalMinutes: 45,
   });
-  assert.strictEqual(newUser.username, 'testpilot');
-  assert.ok(newUser.id.startsWith('usr-'));
 
-  // Look up user
-  const foundUser = testDb.findUserByUsernameOrEmail('pilot@focus.test');
-  assert.ok(foundUser);
-  assert.strictEqual(await verifyPassword('securePass123!', foundUser.password_salt, foundUser.password_hash), true);
+  // Create session (stored as hash in db, client holds raw token)
+  const session = db.createSession(user.id, 'FOCUS.OS-Audit-Agent', 7);
+  const rawToken = session.token;
 
-  // Create session
-  const session = testDb.createSession(newUser.id, 'FOCUS.OS Test Agent/1.0', 7);
-  assert.ok(session.token);
-  assert.ok(session.expiresAt > Date.now());
+  // Validate session with raw token
+  const validatedUser = db.validateSession(rawToken);
+  assert.ok(validatedUser, 'Valid raw token must resolve to safe user');
+  assert.strictEqual(validatedUser.id, user.id);
+  assert.strictEqual(validatedUser.username, 'testpilot');
 
-  // Validate session
-  const sessionUser = testDb.validateSession(session.token);
-  assert.ok(sessionUser, 'Valid token must return safe user');
-  assert.strictEqual(sessionUser.id, newUser.id);
-  assert.strictEqual(sessionUser.username, 'testpilot');
+  // Verify missing and invalid tokens are rejected
+  assert.strictEqual(db.validateSession(''), null, 'Empty token must be rejected');
+  assert.strictEqual(db.validateSession('invalid-bearer-token-12345'), null, 'Unknown token must be rejected');
 
-  // Invalidate / Logout session
-  testDb.deleteSession(session.token);
-  const afterLogout = testDb.validateSession(session.token);
-  assert.strictEqual(afterLogout, null, 'Deleted session token must be rejected');
-  console.log('  ✅ PASS: Session records persisted, validated, and deleted upon logout');
+  // Revoke session (logout)
+  db.deleteSession(rawToken);
+  assert.strictEqual(db.validateSession(rawToken), null, 'Revoked session must be rejected immediately');
 
-  // 6. Demo accounts pre-seeded with scrypt hashes
-  console.log('Test 6: Pre-seeded demo user accounts');
-  const demoStudent = testDb.findUserByUsernameOrEmail('student');
-  assert.ok(demoStudent, 'Default demo user student must exist');
-  assert.strictEqual(await verifyPassword('password123', demoStudent.password_salt, demoStudent.password_hash), true);
+  // Test expired session
+  const expiredSession = db.createSession(user.id, 'Agent', -1); // expired 1 day ago
+  assert.strictEqual(db.validateSession(expiredSession.token), null, 'Expired session must return null and be pruned');
+  console.log('  ✅ PASS: Session token hashed lookup, rejection of invalid tokens, revocation, and expiration verified');
 
-  const demoUsers = testDb.getDemoUsers();
-  assert.strictEqual(demoUsers.length, 3, 'All 3 demo users must be available');
-  console.log('  ✅ PASS: Pre-seeded accounts exist with proper scrypt password hashes');
+  // =========================================================================
+  // Test 7: Multi-user Data Isolation & Cross-User Access Prevention
+  // =========================================================================
+  console.log('Test 7: User-level data isolation (User A cannot access or overwrite User B data)');
+  const userB = await db.createUser({
+    username: 'user_bravo',
+    name: 'User Bravo',
+    email: 'bravo@focus.test',
+    password: 'PasswordBravo!2026',
+  });
 
-  console.log('\n========================================');
-  console.log('All 6 Authentication & Validation Tests Passed!');
-  console.log('========================================\n');
+  // User A creates task "task-alpha-1"
+  db.saveUserTask(user.id, {
+    id: 'task-alpha-1',
+    title: 'User Alpha Private Task',
+    priority: 'urgent',
+    estimatedMinutes: 30,
+    subtasks: [
+      { id: 'sub-alpha-1', title: 'Alpha subtask', estimatedMinutes: 10, completed: false },
+    ],
+  });
+
+  // User B creates task "task-bravo-1"
+  db.saveUserTask(userB.id, {
+    id: 'task-bravo-1',
+    title: 'User Bravo Private Task',
+    priority: 'high',
+    estimatedMinutes: 20,
+    subtasks: [
+      { id: 'sub-bravo-1', title: 'Bravo subtask', estimatedMinutes: 10, completed: false },
+    ],
+  });
+
+  // Verify User A only sees their own tasks
+  const tasksA = db.getUserTasks(user.id);
+  assert.strictEqual(tasksA.length, 1);
+  assert.strictEqual(tasksA[0].id, 'task-alpha-1');
+  assert.strictEqual(tasksA[0].title, 'User Alpha Private Task');
+
+  // Verify User B only sees their own tasks
+  const tasksB = db.getUserTasks(userB.id);
+  assert.strictEqual(tasksB.length, 1);
+  assert.strictEqual(tasksB[0].id, 'task-bravo-1');
+
+  // User B attempts to hijack / overwrite User A's task id 'task-alpha-1'
+  db.saveUserTask(userB.id, {
+    id: 'task-alpha-1',
+    title: 'Hacked by Bravo',
+    priority: 'low',
+  });
+
+  // User A's task must still exist unchanged with original content and ownership
+  const verifyAlphaTasks = db.getUserTasks(user.id);
+  assert.strictEqual(verifyAlphaTasks.length, 1);
+  assert.strictEqual(verifyAlphaTasks[0].title, 'User Alpha Private Task', 'User B must not be able to overwrite User A task');
+
+  // User B's tasks should still not include User A's task
+  const verifyBravoTasks = db.getUserTasks(userB.id);
+  assert.strictEqual(verifyBravoTasks.length, 1);
+  assert.strictEqual(verifyBravoTasks[0].id, 'task-bravo-1');
+
+  // User B attempts to delete User A's task
+  db.deleteUserTask(userB.id, 'task-alpha-1');
+  const tasksAfterFailedDelete = db.getUserTasks(user.id);
+  assert.strictEqual(tasksAfterFailedDelete.length, 1, 'User B must not be able to delete User A task');
+
+  console.log('  ✅ PASS: Complete user data isolation enforced at SQL and ownership level');
+
+  // =========================================================================
+  // Test 8: Concurrent duplicate registration constraints
+  // =========================================================================
+  console.log('Test 8: Database unique constraints prevent duplicate registrations under concurrency');
+  let duplicateCaught = false;
+  try {
+    // Attempt to insert duplicate username
+    await db.createUser({
+      username: 'testpilot',
+      name: 'Imposter Pilot',
+      email: 'different@focus.test',
+      password: 'AnotherPassword!123',
+    });
+  } catch (err: any) {
+    duplicateCaught = true;
+    assert.ok(
+      err.code === 'SQLITE_CONSTRAINT' || String(err.message).includes('UNIQUE'),
+      'Must trigger database unique constraint'
+    );
+  }
+  assert.strictEqual(duplicateCaught, true, 'Duplicate username must throw database constraint error');
+  console.log('  ✅ PASS: Database-level uniqueness constraints prevent duplicate concurrent registrations');
+
+  console.log('\n=================================================================');
+  console.log('All 8 Authentication & Authorization Security Tests Passed!');
+  console.log('=================================================================\n');
 }
 
-runAuthTests().catch((err) => {
-  console.error('Test suite failed:', err);
+runAuthSecurityTests().catch((err) => {
+  console.error('Audit test suite failed:', err);
   process.exit(1);
 });

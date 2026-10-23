@@ -172,42 +172,45 @@ export const PET_SPECIES_CONFIGS: Record<PetSpecies, PetSpeciesConfig> = {
       {
         stage: 3,
         minLevel: 4,
-        title: 'Flora Drake',
+        title: 'Bloom Spirit',
         name: 'Bloom Spirit',
         badge: 'STAGE 3 • EVOLVED',
-        description: 'Magnificent leafy wings, cherry-blossom antlers, and a tail crowned with fragrant wild flowers.',
+        description: 'An adorable forest creature with blossom ears, gentle leaf wings, and sparkly caring eyes.',
         renderSprite: ({ isFocusActive }) => (
           <svg viewBox="0 0 24 24" className="w-16 h-16 sm:w-20 sm:h-20 filter drop-shadow-[2px_2px_0px_#2D3142]" style={{ shapeRendering: 'crispEdges' }}>
-            {/* Leaf Wings */}
-            <rect x="2" y="7" width="4" height="7" fill="#A3CFAB" />
-            <rect x="1" y="8" width="2" height="5" fill="#7FB685" />
-            <rect x="18" y="7" width="4" height="7" fill="#A3CFAB" />
-            <rect x="21" y="8" width="2" height="5" fill="#7FB685" />
-            {/* Antler branches */}
-            <rect x="7" y="1" width="2" height="6" fill="#8E4E14" />
-            <rect x="5" y="2" width="2" height="2" fill="#F8C390" />
-            <rect x="15" y="1" width="2" height="6" fill="#8E4E14" />
-            <rect x="17" y="2" width="2" height="2" fill="#F8C390" />
-            {/* Body */}
-            <rect x="6" y="7" width="12" height="12" fill="#7FB685" />
-            <rect x="8" y="10" width="8" height="8" fill="#F2EFE9" />
-            {/* Face */}
-            <rect x="8" y="9" width="2" height="3" fill="#2D3142" />
-            <rect x="14" y="9" width="2" height="3" fill="#2D3142" />
-            <rect x="8" y="9" width="1" height="1" fill="#FFFFFF" />
-            <rect x="14" y="9" width="1" height="1" fill="#FFFFFF" />
+            {/* Soft fluttery leafy wings */}
+            <rect x="2" y="8" width="4" height="6" fill="#A3CFAB" />
+            <rect x="18" y="8" width="4" height="6" fill="#A3CFAB" />
+            {/* Cute leafy ears */}
+            <rect x="6" y="2" width="3" height="5" fill="#7FB685" />
+            <rect x="7" y="3" width="1" height="3" fill="#A3CFAB" />
+            <rect x="15" y="2" width="3" height="5" fill="#7FB685" />
+            <rect x="16" y="3" width="1" height="3" fill="#A3CFAB" />
+            {/* Flower crown */}
+            <rect x="10" y="3" width="4" height="3" fill="#F4A261" />
+            <rect x="11" y="4" width="2" height="1" fill="#FFFFFF" />
+            {/* Round Chubby Body */}
+            <rect x="6" y="6" width="12" height="13" fill="#7FB685" />
+            <rect x="7" y="7" width="10" height="11" fill="#A3CFAB" />
+            <rect x="8" y="10" width="8" height="7" fill="#F2EFE9" />
+            {/* Big Expressive Cute Eyes */}
+            <rect x="8" y="8" width="3" height="3" fill="#2D3142" />
+            <rect x="13" y="8" width="3" height="3" fill="#2D3142" />
+            <rect x="8" y="8" width="1" height="1" fill="#FFFFFF" />
+            <rect x="13" y="8" width="1" height="1" fill="#FFFFFF" />
+            <rect x="10" y="10" width="1" height="1" fill="#FFFFFF" />
+            <rect x="15" y="10" width="1" height="1" fill="#FFFFFF" />
+            {/* Warm Rosy Blush */}
+            <rect x="6" y="11" width="2" height="2" fill="#F8C390" />
+            <rect x="16" y="11" width="2" height="2" fill="#F8C390" />
+            {/* Cute smile */}
+            <rect x="11" y="12" width="2" height="1" fill="#35693F" />
             {isFocusActive && (
               <rect x="11" y="6" width="2" height="2" fill="#F4A261" />
             )}
-            <rect x="11" y="13" width="2" height="1" fill="#35693F" />
-            {/* Chest gem */}
-            <rect x="11" y="11" width="2" height="2" fill="#7FB685" />
-            {/* Tail */}
-            <rect x="17" y="16" width="4" height="2" fill="#35693F" />
-            <rect x="20" y="15" width="3" height="3" fill="#F4A261" />
-            {/* Feet */}
-            <rect x="7" y="19" width="3" height="2" fill="#35693F" />
-            <rect x="14" y="19" width="3" height="2" fill="#35693F" />
+            {/* Tiny paws */}
+            <rect x="7" y="18" width="3" height="2" fill="#35693F" />
+            <rect x="14" y="18" width="3" height="2" fill="#35693F" />
           </svg>
         ),
       },
@@ -217,34 +220,43 @@ export const PET_SPECIES_CONFIGS: Record<PetSpecies, PetSpeciesConfig> = {
         title: 'Forest Guardian',
         name: 'Elder Treant',
         badge: 'STAGE 4 • ASCENDED',
-        description: 'An ancient guardian of tranquility with an emerald-crested crown, radiant aura, and wise gentle presence.',
+        description: 'A wise, ultra-cute ancient forest deer guardian wreathed in soft blossoms and gentle golden light.',
         renderSprite: () => (
           <svg viewBox="0 0 24 24" className="w-16 h-16 sm:w-20 sm:h-20 filter drop-shadow-[2px_2px_0px_#2D3142]" style={{ shapeRendering: 'crispEdges' }}>
-            {/* Emerald Halo */}
-            <rect x="7" y="0" width="10" height="2" fill="#7FB685" />
-            <rect x="5" y="1" width="2" height="3" fill="#7FB685" />
-            <rect x="17" y="1" width="2" height="3" fill="#7FB685" />
-            {/* Majestic Wooden Antlers */}
-            <rect x="4" y="2" width="3" height="7" fill="#8E4E14" />
-            <rect x="2" y="3" width="2" height="2" fill="#7FB685" />
-            <rect x="17" y="2" width="3" height="7" fill="#8E4E14" />
-            <rect x="20" y="3" width="2" height="2" fill="#7FB685" />
-            {/* Guardian Mantle & Body */}
-            <rect x="5" y="7" width="14" height="13" fill="#35693F" />
-            <rect x="7" y="9" width="10" height="10" fill="#7FB685" />
-            <rect x="9" y="12" width="6" height="7" fill="#F2EFE9" />
-            {/* Glowing Wise Eyes */}
-            <rect x="8" y="10" width="2" height="2" fill="#F4A261" />
-            <rect x="14" y="10" width="2" height="2" fill="#F4A261" />
-            <rect x="8" y="10" width="1" height="1" fill="#FFFFFF" />
-            <rect x="14" y="10" width="1" height="1" fill="#FFFFFF" />
-            {/* Crown Jewel */}
-            <rect x="11" y="8" width="2" height="2" fill="#CADBFB" />
-            {/* Sacred Rune */}
-            <rect x="11" y="13" width="2" height="3" fill="#35693F" />
-            {/* Sturdy Root Pedestal */}
-            <rect x="4" y="20" width="16" height="2" fill="#8E4E14" />
-            <rect x="8" y="21" width="8" height="2" fill="#35693F" />
+            {/* Golden Star Halo */}
+            <rect x="8" y="0" width="8" height="2" fill="#F4A261" />
+            <rect x="11" y="0" width="2" height="2" fill="#FFFFFF" />
+            {/* Gentle Blossom Antlers */}
+            <rect x="5" y="2" width="2" height="5" fill="#8E4E14" />
+            <rect x="4" y="2" width="1" height="2" fill="#F8C390" />
+            <rect x="17" y="2" width="2" height="5" fill="#8E4E14" />
+            <rect x="19" y="2" width="1" height="2" fill="#F8C390" />
+            {/* Fluffy ears */}
+            <rect x="3" y="6" width="3" height="3" fill="#7FB685" />
+            <rect x="18" y="6" width="3" height="3" fill="#7FB685" />
+            {/* Cute round head & body */}
+            <rect x="6" y="6" width="12" height="13" fill="#7FB685" />
+            <rect x="7" y="7" width="10" height="11" fill="#A3CFAB" />
+            <rect x="8" y="11" width="8" height="7" fill="#FAF8F5" />
+            {/* Big Wise Loving Eyes */}
+            <rect x="8" y="8" width="3" height="3" fill="#2D3142" />
+            <rect x="13" y="8" width="3" height="3" fill="#2D3142" />
+            <rect x="8" y="8" width="1" height="1" fill="#FFFFFF" />
+            <rect x="13" y="8" width="1" height="1" fill="#FFFFFF" />
+            <rect x="9" y="9" width="2" height="1" fill="#7FB685" />
+            <rect x="14" y="9" width="2" height="1" fill="#7FB685" />
+            {/* Cute Rosy Cheeks */}
+            <rect x="6" y="11" width="2" height="2" fill="#F8C390" />
+            <rect x="16" y="11" width="2" height="2" fill="#F8C390" />
+            {/* Cheerful Mouth */}
+            <rect x="11" y="12" width="2" height="1" fill="#35693F" />
+            {/* Blossom Necklace */}
+            <rect x="9" y="14" width="2" height="2" fill="#F4A261" />
+            <rect x="13" y="14" width="2" height="2" fill="#F4A261" />
+            <rect x="11" y="15" width="2" height="2" fill="#F8C390" />
+            {/* Gentle paws */}
+            <rect x="7" y="19" width="3" height="2" fill="#35693F" />
+            <rect x="14" y="19" width="3" height="2" fill="#35693F" />
           </svg>
         ),
       },
@@ -353,23 +365,37 @@ export const PET_SPECIES_CONFIGS: Record<PetSpecies, PetSpeciesConfig> = {
       {
         stage: 3,
         minLevel: 4,
-        title: 'Flare Drake',
+        title: 'Flare Fox',
         name: 'Blaze Fox',
         badge: 'STAGE 3 • EVOLVED',
-        description: 'Fiery draconic wings and blazing horns, moving with swift elegance and incandescent resolve.',
+        description: 'A cheerful fox with fiery fluffy ears, big starry eyes, and a warm wagging fire tail.',
         renderSprite: () => (
           <svg viewBox="0 0 24 24" className="w-16 h-16 sm:w-20 sm:h-20 filter drop-shadow-[2px_2px_0px_#2D3142]" style={{ shapeRendering: 'crispEdges' }}>
-            <rect x="2" y="6" width="4" height="7" fill="#E76F51" />
-            <rect x="18" y="6" width="4" height="7" fill="#E76F51" />
-            <rect x="7" y="2" width="2" height="5" fill="#C85A17" />
-            <rect x="15" y="2" width="2" height="5" fill="#C85A17" />
+            {/* Fluffy Fire Fox Ears */}
+            <rect x="5" y="1" width="4" height="6" fill="#E76F51" />
+            <rect x="6" y="2" width="2" height="4" fill="#F4A261" />
+            <rect x="15" y="1" width="4" height="6" fill="#E76F51" />
+            <rect x="16" y="2" width="2" height="4" fill="#F4A261" />
+            {/* Cute Round Head & Body */}
             <rect x="6" y="6" width="12" height="12" fill="#F4A261" />
             <rect x="8" y="9" width="8" height="8" fill="#FFF3E8" />
-            <rect x="8" y="8" width="2" height="3" fill="#2D3142" />
-            <rect x="14" y="8" width="2" height="3" fill="#2D3142" />
-            <rect x="11" y="12" width="2" height="2" fill="#E76F51" />
-            <rect x="17" y="15" width="5" height="3" fill="#E76F51" />
-            <rect x="20" y="13" width="3" height="3" fill="#F4A261" />
+            {/* Big Sparkly Eyes */}
+            <rect x="8" y="8" width="3" height="3" fill="#2D3142" />
+            <rect x="13" y="8" width="3" height="3" fill="#2D3142" />
+            <rect x="8" y="8" width="1" height="1" fill="#FFFFFF" />
+            <rect x="13" y="8" width="1" height="1" fill="#FFFFFF" />
+            <rect x="10" y="10" width="1" height="1" fill="#FFFFFF" />
+            <rect x="15" y="10" width="1" height="1" fill="#FFFFFF" />
+            {/* Cute Rosy Cheeks */}
+            <rect x="6" y="11" width="2" height="2" fill="#E76F51" />
+            <rect x="16" y="11" width="2" height="2" fill="#E76F51" />
+            {/* Sweet smile */}
+            <rect x="11" y="12" width="2" height="1" fill="#C85A17" />
+            {/* Big fluffy fire tail */}
+            <rect x="18" y="11" width="4" height="5" fill="#E76F51" />
+            <rect x="20" y="9" width="3" height="4" fill="#F4A261" />
+            <rect x="21" y="10" width="1" height="2" fill="#FFF3E8" />
+            {/* Cute paws */}
             <rect x="7" y="18" width="3" height="2" fill="#C85A17" />
             <rect x="14" y="18" width="3" height="2" fill="#C85A17" />
           </svg>
@@ -378,22 +404,41 @@ export const PET_SPECIES_CONFIGS: Record<PetSpecies, PetSpeciesConfig> = {
       {
         stage: 4,
         minLevel: 6,
-        title: 'Solar Phoenix Dragon',
+        title: 'Solar Phoenix Fox',
         name: 'Solar Sovereign',
         badge: 'STAGE 4 • ASCENDED',
-        description: 'A radiant mythical solar dragon whose wings radiate infinite warmth, inspiring unstoppable willpower.',
+        description: 'An enchanting mythical fire kitsune wreathed in starry solar flames with the sweetest smile.',
         renderSprite: () => (
           <svg viewBox="0 0 24 24" className="w-16 h-16 sm:w-20 sm:h-20 filter drop-shadow-[2px_2px_0px_#2D3142]" style={{ shapeRendering: 'crispEdges' }}>
-            <rect x="7" y="0" width="10" height="2" fill="#F4A261" />
-            <rect x="1" y="4" width="5" height="10" fill="#E76F51" />
-            <rect x="18" y="4" width="5" height="10" fill="#E76F51" />
-            <rect x="5" y="6" width="14" height="13" fill="#C85A17" />
-            <rect x="7" y="8" width="10" height="10" fill="#F4A261" />
-            <rect x="9" y="11" width="6" height="6" fill="#FFF3E8" />
-            <rect x="8" y="9" width="2" height="2" fill="#2D3142" />
-            <rect x="14" y="9" width="2" height="2" fill="#2D3142" />
-            <rect x="11" y="7" width="2" height="2" fill="#CADBFB" />
-            <rect x="5" y="19" width="14" height="3" fill="#C85A17" />
+            {/* Golden Star Crown */}
+            <rect x="8" y="0" width="8" height="2" fill="#F4A261" />
+            <rect x="11" y="0" width="2" height="2" fill="#FFFFFF" />
+            {/* Large majestic fox ears */}
+            <rect x="4" y="2" width="4" height="6" fill="#E76F51" />
+            <rect x="5" y="3" width="2" height="4" fill="#FFF3E8" />
+            <rect x="16" y="2" width="4" height="6" fill="#E76F51" />
+            <rect x="17" y="3" width="2" height="4" fill="#FFF3E8" />
+            {/* Soft fluffy wings */}
+            <rect x="1" y="7" width="4" height="7" fill="#F4A261" />
+            <rect x="19" y="7" width="4" height="7" fill="#F4A261" />
+            {/* Body */}
+            <rect x="5" y="6" width="14" height="13" fill="#F4A261" />
+            <rect x="7" y="9" width="10" height="9" fill="#FFF3E8" />
+            {/* Big Expressive Kind Eyes */}
+            <rect x="8" y="8" width="3" height="3" fill="#2D3142" />
+            <rect x="13" y="8" width="3" height="3" fill="#2D3142" />
+            <rect x="8" y="8" width="1" height="1" fill="#FFFFFF" />
+            <rect x="13" y="8" width="1" height="1" fill="#FFFFFF" />
+            <rect x="10" y="10" width="1" height="1" fill="#FFFFFF" />
+            <rect x="15" y="10" width="1" height="1" fill="#FFFFFF" />
+            {/* Rosy blush */}
+            <rect x="6" y="11" width="2" height="2" fill="#E76F51" />
+            <rect x="16" y="11" width="2" height="2" fill="#E76F51" />
+            {/* Mouth */}
+            <rect x="11" y="12" width="2" height="1" fill="#C85A17" />
+            {/* Cute paws */}
+            <rect x="7" y="19" width="3" height="2" fill="#C85A17" />
+            <rect x="14" y="19" width="3" height="2" fill="#C85A17" />
           </svg>
         ),
       },
@@ -503,18 +548,32 @@ export const PET_SPECIES_CONFIGS: Record<PetSpecies, PetSpeciesConfig> = {
         title: 'River Spirit Axolotl',
         name: 'Tide Weaver',
         badge: 'STAGE 3 • EVOLVED',
-        description: 'Luminous translucent fins and an aquatic crown of pure sapphire crystals.',
+        description: 'Charming axolotl with big pink feathery frills, round sparkly eyes, and an adorable smiling face.',
         renderSprite: () => (
           <svg viewBox="0 0 24 24" className="w-16 h-16 sm:w-20 sm:h-20 filter drop-shadow-[2px_2px_0px_#2D3142]" style={{ shapeRendering: 'crispEdges' }}>
-            <rect x="9" y="1" width="6" height="3" fill="#CADBFB" />
-            <rect x="2" y="4" width="5" height="6" fill="#F4A261" />
-            <rect x="17" y="4" width="5" height="6" fill="#F4A261" />
-            <rect x="6" y="5" width="12" height="13" fill="#70A9A1" />
-            <rect x="8" y="8" width="8" height="8" fill="#E6F4F1" />
-            <rect x="8" y="8" width="2" height="2" fill="#2D3142" />
-            <rect x="14" y="8" width="2" height="2" fill="#2D3142" />
-            <rect x="11" y="11" width="2" height="1" fill="#407B75" />
-            <rect x="18" y="14" width="4" height="4" fill="#CADBFB" />
+            {/* Feathery pink gills */}
+            <rect x="2" y="3" width="4" height="3" fill="#F4A261" />
+            <rect x="1" y="6" width="4" height="3" fill="#F8C390" />
+            <rect x="18" y="3" width="4" height="3" fill="#F4A261" />
+            <rect x="19" y="6" width="4" height="3" fill="#F8C390" />
+            {/* Round Chubby Body */}
+            <rect x="5" y="5" width="14" height="13" fill="#70A9A1" />
+            <rect x="7" y="8" width="10" height="9" fill="#E6F4F1" />
+            {/* Big Sparkly Eyes */}
+            <rect x="7" y="8" width="3" height="3" fill="#2D3142" />
+            <rect x="14" y="8" width="3" height="3" fill="#2D3142" />
+            <rect x="7" y="8" width="1" height="1" fill="#FFFFFF" />
+            <rect x="14" y="8" width="1" height="1" fill="#FFFFFF" />
+            <rect x="9" y="10" width="1" height="1" fill="#FFFFFF" />
+            <rect x="16" y="10" width="1" height="1" fill="#FFFFFF" />
+            {/* Rosy Blush */}
+            <rect x="5" y="11" width="2" height="2" fill="#F8C390" />
+            <rect x="17" y="11" width="2" height="2" fill="#F8C390" />
+            {/* Cute Axo Mouth */}
+            <rect x="11" y="12" width="2" height="1" fill="#407B75" />
+            {/* Water tail */}
+            <rect x="18" y="14" width="4" height="3" fill="#CADBFB" />
+            {/* Paws */}
             <rect x="7" y="18" width="3" height="2" fill="#407B75" />
             <rect x="14" y="18" width="3" height="2" fill="#407B75" />
           </svg>
@@ -523,22 +582,35 @@ export const PET_SPECIES_CONFIGS: Record<PetSpecies, PetSpeciesConfig> = {
       {
         stage: 4,
         minLevel: 6,
-        title: 'Cosmic Tide Whale',
+        title: 'Cosmic Axo Whale',
         name: 'Celestial Leviathan',
         badge: 'STAGE 4 • ASCENDED',
-        description: 'An immense, starry cosmic whale swimming in auroras of peace, dissolving all anxiety and stress.',
+        description: 'An adorably chubby starry cosmic whale-axolotl gliding happily through calming stardust.',
         renderSprite: () => (
           <svg viewBox="0 0 24 24" className="w-16 h-16 sm:w-20 sm:h-20 filter drop-shadow-[2px_2px_0px_#2D3142]" style={{ shapeRendering: 'crispEdges' }}>
-            <rect x="6" y="1" width="12" height="2" fill="#CADBFB" />
-            <rect x="1" y="7" width="5" height="8" fill="#CADBFB" />
-            <rect x="18" y="7" width="5" height="8" fill="#CADBFB" />
-            <rect x="5" y="5" width="14" height="14" fill="#407B75" />
-            <rect x="7" y="7" width="10" height="10" fill="#70A9A1" />
-            <rect x="9" y="10" width="6" height="6" fill="#E6F4F1" />
-            <rect x="8" y="8" width="2" height="2" fill="#F4A261" />
-            <rect x="14" y="8" width="2" height="2" fill="#F4A261" />
-            <rect x="11" y="6" width="2" height="2" fill="#FFFFFF" />
-            <rect x="6" y="19" width="12" height="3" fill="#407B75" />
+            {/* Floating Star Halo */}
+            <rect x="8" y="0" width="8" height="2" fill="#CADBFB" />
+            <rect x="11" y="0" width="2" height="2" fill="#FFFFFF" />
+            {/* Soft fins */}
+            <rect x="1" y="6" width="4" height="7" fill="#CADBFB" />
+            <rect x="19" y="6" width="4" height="7" fill="#CADBFB" />
+            {/* Round Chubby Body */}
+            <rect x="5" y="5" width="14" height="14" fill="#70A9A1" />
+            <rect x="7" y="8" width="10" height="9" fill="#E6F4F1" />
+            {/* Big Expressive Cute Eyes */}
+            <rect x="8" y="8" width="3" height="3" fill="#2D3142" />
+            <rect x="13" y="8" width="3" height="3" fill="#2D3142" />
+            <rect x="8" y="8" width="1" height="1" fill="#FFFFFF" />
+            <rect x="13" y="8" width="1" height="1" fill="#FFFFFF" />
+            <rect x="10" y="10" width="1" height="1" fill="#FFFFFF" />
+            <rect x="15" y="10" width="1" height="1" fill="#FFFFFF" />
+            {/* Pink cheeks */}
+            <rect x="6" y="11" width="2" height="2" fill="#F8C390" />
+            <rect x="16" y="11" width="2" height="2" fill="#F8C390" />
+            {/* Big Smile */}
+            <rect x="11" y="12" width="2" height="1" fill="#407B75" />
+            {/* Tail */}
+            <rect x="8" y="19" width="8" height="3" fill="#407B75" />
           </svg>
         ),
       },
@@ -644,41 +716,66 @@ export const PET_SPECIES_CONFIGS: Record<PetSpecies, PetSpeciesConfig> = {
       {
         stage: 3,
         minLevel: 4,
-        title: 'Mech Knight',
-        name: 'Cyber Automaton',
+        title: 'Chibi Mech Bot',
+        name: 'Cyber Companion',
         badge: 'STAGE 3 • EVOLVED',
-        description: 'Sleek armored chassis, holographic wings, and precision focus boosters.',
+        description: 'An adorably cheerful mini robo-friend with soft glowing heart monitor, big LED eyes, and cute antennae.',
         renderSprite: () => (
           <svg viewBox="0 0 24 24" className="w-16 h-16 sm:w-20 sm:h-20 filter drop-shadow-[2px_2px_0px_#2D3142]" style={{ shapeRendering: 'crispEdges' }}>
-            <rect x="2" y="5" width="4" height="8" fill="#CADBFB" />
-            <rect x="18" y="5" width="4" height="8" fill="#CADBFB" />
-            <rect x="9" y="1" width="6" height="3" fill="#F4A261" />
-            <rect x="5" y="4" width="14" height="14" fill="#3D5A80" />
-            <rect x="7" y="6" width="10" height="9" fill="#B4C5E4" />
-            <rect x="8" y="8" width="8" height="2" fill="#7FB685" />
-            <rect x="11" y="12" width="2" height="2" fill="#F4A261" />
-            <rect x="7" y="18" width="3" height="3" fill="#2D3142" />
-            <rect x="14" y="18" width="3" height="3" fill="#2D3142" />
+            {/* Heart antennae */}
+            <rect x="11" y="0" width="2" height="4" fill="#3D5A80" />
+            <rect x="10" y="0" width="4" height="2" fill="#F4A261" />
+            {/* Soft curved ears */}
+            <rect x="3" y="6" width="3" height="5" fill="#3D5A80" />
+            <rect x="18" y="6" width="3" height="5" fill="#3D5A80" />
+            {/* Cute monitor face */}
+            <rect x="5" y="4" width="14" height="13" fill="#B4C5E4" />
+            <rect x="7" y="6" width="10" height="9" fill="#2D3142" />
+            {/* Big Expressive Cute Eyes */}
+            <rect x="8" y="8" width="3" height="3" fill="#7FB685" />
+            <rect x="13" y="8" width="3" height="3" fill="#7FB685" />
+            <rect x="8" y="8" width="1" height="1" fill="#FFFFFF" />
+            <rect x="13" y="8" width="1" height="1" fill="#FFFFFF" />
+            {/* Cute LED smile */}
+            <rect x="10" y="12" width="4" height="1" fill="#7FB685" />
+            {/* Heart chest badge */}
+            <rect x="11" y="14" width="2" height="2" fill="#F4A261" />
+            {/* Chubby feet */}
+            <rect x="7" y="17" width="3" height="3" fill="#3D5A80" />
+            <rect x="14" y="17" width="3" height="3" fill="#3D5A80" />
           </svg>
         ),
       },
       {
         stage: 4,
         minLevel: 6,
-        title: 'Quantum Sovereign',
+        title: 'Quantum Angel Bot',
         name: 'Quantum Core',
         badge: 'STAGE 4 • ASCENDED',
-        description: 'A floating cyber intelligence wreathed in orbital rings and crystalline computational energy.',
+        description: 'An angelic little cyber guardian with glowing pastel wings, starry antenna, and warm friendly presence.',
         renderSprite: () => (
           <svg viewBox="0 0 24 24" className="w-16 h-16 sm:w-20 sm:h-20 filter drop-shadow-[2px_2px_0px_#2D3142]" style={{ shapeRendering: 'crispEdges' }}>
-            <rect x="7" y="0" width="10" height="2" fill="#7FB685" />
-            <rect x="1" y="7" width="5" height="10" fill="#CADBFB" />
-            <rect x="18" y="7" width="5" height="10" fill="#CADBFB" />
-            <rect x="5" y="4" width="14" height="14" fill="#3D5A80" />
-            <rect x="7" y="6" width="10" height="10" fill="#2D3142" />
-            <rect x="9" y="8" width="6" height="6" fill="#7FB685" />
-            <rect x="11" y="10" width="2" height="2" fill="#FFFFFF" />
-            <rect x="6" y="19" width="12" height="3" fill="#3D5A80" />
+            {/* Star Halo */}
+            <rect x="8" y="0" width="8" height="2" fill="#CADBFB" />
+            <rect x="11" y="0" width="2" height="2" fill="#FFFFFF" />
+            {/* Soft angelic wings */}
+            <rect x="1" y="6" width="4" height="7" fill="#CADBFB" />
+            <rect x="19" y="6" width="4" height="7" fill="#CADBFB" />
+            {/* Monitor Chassis */}
+            <rect x="5" y="4" width="14" height="13" fill="#B4C5E4" />
+            <rect x="7" y="6" width="10" height="9" fill="#2D3142" />
+            {/* Big Loving LED Eyes */}
+            <rect x="8" y="8" width="3" height="3" fill="#7FB685" />
+            <rect x="13" y="8" width="3" height="3" fill="#7FB685" />
+            <rect x="8" y="8" width="1" height="1" fill="#FFFFFF" />
+            <rect x="13" y="8" width="1" height="1" fill="#FFFFFF" />
+            <rect x="9" y="9" width="1" height="1" fill="#CADBFB" />
+            <rect x="14" y="9" width="1" height="1" fill="#CADBFB" />
+            {/* Happy Smile */}
+            <rect x="10" y="12" width="4" height="1" fill="#7FB685" />
+            {/* Floating pedestal */}
+            <rect x="6" y="18" width="12" height="3" fill="#3D5A80" />
+            <rect x="8" y="19" width="8" height="1" fill="#7FB685" />
           </svg>
         ),
       },
