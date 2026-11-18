@@ -2,10 +2,8 @@ import React, { useState } from 'react';
 import {
   Timer,
   Compass,
-  Sparkles,
   CheckSquare,
   Repeat,
-  Wind,
   Music,
   HardDrive,
   MoreHorizontal,
@@ -13,7 +11,6 @@ import {
   Volume2,
   VolumeX,
   CloudRain,
-  User,
   LogOut,
   LogIn,
   Settings,
@@ -27,6 +24,7 @@ interface NavigationTabsProps {
   soundEnabled: boolean;
   activeTasksCount: number;
   isTimerRunning?: boolean;
+  isMusicActive?: boolean;
   ambientNoise?: boolean;
   onToggleAmbient?: () => void;
   onToggleSound?: () => void;
@@ -42,6 +40,7 @@ export const NavigationTabs: React.FC<NavigationTabsProps> = ({
   soundEnabled,
   activeTasksCount,
   isTimerRunning = false,
+  isMusicActive = false,
   ambientNoise = false,
   onToggleAmbient,
   onToggleSound,
@@ -118,15 +117,9 @@ export const NavigationTabs: React.FC<NavigationTabsProps> = ({
       icon: <Repeat className="w-4 h-4" />,
     },
     {
-      id: 'sensory',
-      label: 'Calm',
-      sub: 'Breathe & Reset',
-      icon: <Wind className="w-4 h-4" />,
-    },
-    {
       id: 'music',
       label: 'Music',
-      sub: 'Lo-Fi Focus',
+      sub: 'Vinyl & Lo-Fi',
       icon: <Music className="w-4 h-4" />,
     },
     {
@@ -137,7 +130,7 @@ export const NavigationTabs: React.FC<NavigationTabsProps> = ({
     },
   ];
 
-  const isSecondaryTabActive = currentTab === 'sensory' || currentTab === 'music' || currentTab === 'cartridge';
+  const isSecondaryTabActive = currentTab === 'music' || currentTab === 'cartridge';
 
   const handleTabClick = (tab: ScreenTab) => {
     playMechanicalClick(soundEnabled);
@@ -151,7 +144,7 @@ export const NavigationTabs: React.FC<NavigationTabsProps> = ({
       {/* 1. DESKTOP NAVIGATION BAR (Top of workspace on md and up, in normal flow) */}
       {/* ========================================================================= */}
       <nav aria-label="Desktop Navigation" className="hidden md:block w-full max-w-5xl mx-auto select-none">
-        <div className="grid grid-cols-7 gap-2 p-1.5 bg-[#FAF8F5] border-2 border-[#2D3142] pixel-shadow rounded-xl">
+        <div className="grid grid-cols-6 gap-2 p-1.5 bg-[#FAF8F5] border-2 border-[#2D3142] pixel-shadow rounded-xl">
           {desktopTabs.map((tab, idx) => {
             const isActive = currentTab === tab.id;
             return (
@@ -179,6 +172,9 @@ export const NavigationTabs: React.FC<NavigationTabsProps> = ({
                   )}
                   {tab.id === 'focus' && isTimerRunning && (
                     <span className="w-2 h-2 rounded-full bg-[#35693F] animate-ping" />
+                  )}
+                  {tab.id === 'music' && isMusicActive && (
+                    <span className="w-2 h-2 rounded-full bg-[#F4A261] border border-[#2D3142]" title="Music playing" />
                   )}
                 </div>
 
@@ -258,24 +254,20 @@ export const NavigationTabs: React.FC<NavigationTabsProps> = ({
               }`}
             >
               <div className="relative mb-1">
-                {currentTab === 'sensory' ? (
-                  <Wind className="w-4 h-4 sm:w-5 sm:h-5 text-[#2D3142]" />
-                ) : currentTab === 'music' ? (
+                {currentTab === 'music' ? (
                   <Music className="w-4 h-4 sm:w-5 sm:h-5 text-[#2D3142]" />
                 ) : currentTab === 'cartridge' ? (
                   <HardDrive className="w-4 h-4 sm:w-5 sm:h-5 text-[#2D3142]" />
                 ) : (
                   <MoreHorizontal className="w-4 h-4 sm:w-5 sm:h-5 text-[#2D3142]" />
                 )}
-                {isSecondaryTabActive && (
+                {(isSecondaryTabActive || isMusicActive) && (
                   <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-[#2D3142]" />
                 )}
               </div>
 
               <span className="font-mono text-[10px] tracking-tight leading-none">
-                {currentTab === 'sensory'
-                  ? 'Calm'
-                  : currentTab === 'music'
+                {currentTab === 'music'
                   ? 'Music'
                   : currentTab === 'cartridge'
                   ? 'Memory'
@@ -325,31 +317,8 @@ export const NavigationTabs: React.FC<NavigationTabsProps> = ({
               </div>
 
               {/* Screens Grid */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 mb-3">
-                {/* 1. Calm / Sensory Reset Screen */}
-                <button
-                  id="mobile-drawer-sensory-btn"
-                  onClick={() => handleTabClick('sensory')}
-                  className={`pixel-btn p-3 rounded-xl border-2 border-[#2D3142] text-left flex items-start gap-2.5 transition-all ${
-                    currentTab === 'sensory'
-                      ? 'bg-[#7FB685] font-bold pixel-shadow'
-                      : 'bg-[#F2EFE9] hover:bg-[#FAF8F5]'
-                  }`}
-                >
-                  <div className="w-8 h-8 rounded-lg bg-[#FAF8F5] border border-[#2D3142] flex items-center justify-center shrink-0 mt-0.5">
-                    <Wind className="w-4 h-4 text-[#2D3142]" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="font-mono text-xs font-bold text-[#2D3142]">
-                      CALM & RESET
-                    </div>
-                    <div className="font-sans text-[11px] text-[#2D3142]/70 leading-snug mt-0.5">
-                      Box breathing & sensory rest
-                    </div>
-                  </div>
-                </button>
-
-                {/* 2. Music Screen */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mb-3">
+                {/* 1. Music Screen */}
                 <button
                   id="mobile-drawer-music-btn"
                   onClick={() => handleTabClick('music')}
@@ -367,7 +336,7 @@ export const NavigationTabs: React.FC<NavigationTabsProps> = ({
                       MUSIC PLAYER
                     </div>
                     <div className="font-sans text-[11px] text-[#2D3142]/70 leading-snug mt-0.5">
-                      Spotify & 8-bit lofi beats
+                      Vinyl deck & focus beats
                     </div>
                   </div>
                 </button>

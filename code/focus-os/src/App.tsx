@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { ConsoleHeader } from './components/ConsoleHeader';
 import { NavigationTabs } from './components/NavigationTabs';
 import { PixelPet } from './components/PixelPet';
@@ -7,11 +7,11 @@ import { WhatShouldIDoNow } from './components/WhatShouldIDoNow';
 import { TaskPlanner } from './components/TaskPlanner';
 import { RoutinesScreen } from './components/RoutinesScreen';
 import { MusicController } from './components/MusicController';
-import { SensoryScreen } from './components/SensoryScreen';
 import { CartridgeMemoryScreen } from './components/CartridgeMemoryScreen';
 import { AuthScreen } from './components/AuthScreen';
+import { StartPage } from './components/StartPage';
 import { SettingsModal } from './components/SettingsModal';
-import { ScreenTab, TaskItem, RoutineItem, DayActivity, PetState, Subtask, AuthUser, FontSettings, FocusQuestConfig } from './types';
+import { ScreenTab, TaskItem, RoutineItem, DayActivity, PetState, Subtask, AuthUser, FontSettings, FocusQuestConfig, ArchiveRetention, MilestoneDeadline, MilestoneKind, MusicDeckControlHandle, MusicDeckSnapshot } from './types';
 import {
   INITIAL_TASKS,
   INITIAL_ROUTINES,
@@ -29,10 +29,28 @@ import {
 } from './utils/audio';
 import { loadFontSettings, saveFontSettings, applyFontSettingsToDOM } from './utils/fontSettings';
 import { getCurrentPetStage } from './data/petEvolutions';
-import { calculateDailyStreak, recordStreakTargetMet } from './utils/streak';
+import { calculateDailyStreak, recordStreakTargetMet, resetStreakStorage } from './utils/streak';
 import { ScheduleChangeEvent } from './types';
 import { createScheduleEvent } from './utils/adaptiveScheduler';
 import { authApi, dataApi, getStoredToken, setStoredToken, getStoredUser, setStoredUser } from './services/apiClient';
+
+function scopeTasksForUser(list: TaskItem[], userId: string): TaskItem[] {
+  return list.map((t) => ({
+    ...t,
+    id: t.id.startsWith(`${userId}-`) ? t.id : `${userId}-${t.id}`,
+    subtasks: (t.subtasks || []).map((st) => ({
+      ...st,
+      id: st.id.startsWith(`${userId}-`) ? st.id : `${userId}-${st.id}`,
+    })),
+  }));
+}
+
+function scopeRoutinesForUser(list: RoutineItem[], userId: string): RoutineItem[] {
+  return list.map((r) => ({
+    ...r,
+    id: r.id.startsWith(`${userId}-`) ? r.id : `${userId}-${r.id}`,
+  }));
+}
 
 export default function App() {
   // Active Screen Tab
@@ -41,7 +59,14 @@ export default function App() {
   // Font & Settings modal state
   const [fontSettings, setFontSettings] = useState<FontSettings>(() => loadFontSettings());
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
-  const [settingsInitialTab, setSettingsInitialTab] = useState<'fonts' | 'pet' | 'rewards' | 'sound'>('fonts');
+  const [settingsInitialTab, setSettingsInitialTab] = useState<'fonts' | 'pet' | 'rewards' | 'sound' | 'archive'>('fonts');
+  const [isQuestZenMode, setIsQuestZenMode] = useState<boolean>(false);
+  const [musicDeckSnapshot, setMusicDeckSnapshot] = useState<MusicDeckSnapshot | null>(null);
+  const musicControlRef = useRef<MusicDeckControlHandle | null>(null);
+  const [archiveRetention, setArchiveRetention] = useState<ArchiveRetention>(() => {
+    const saved = localStorage.getItem('cozy_pixel_archive_retention');
+    return saved === 'month' ? 'month' : 'week';
+  });
   const [evolutionToast, setEvolutionToast] = useState<{
     title: string;
     petName: string;
@@ -54,12 +79,18 @@ export default function App() {
     target: number;
   } | null>(null);
 
-  // Authenticated User & Portal state - Defaults to null to present standalone Login/Signup screen
+  // Start Page & Authenticated User Portal state
+  const [hasEnteredApp, setHasEnteredApp] = useState<boolean>(false);
+  const [initialAuthMode, setInitialAuthMode] = useState<'login' | 'signup'>('login');
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(() => {
     return getStoredUser();
   });
 
   const [logoutNotice, setLogoutNotice] = useState<string | null>(null);
+  const [breakdownError, setBreakdownError] = useState<string | null>(null);
+  const skipNextTaskSyncRef = useRef<boolean>(false);
+  const skipNextRoutineSyncRef = useRef<boolean>(false);
+  const skipNextCompanionSyncRef = useRef<boolean>(Boolean(getStoredUser() && getStoredToken()));
 
   // Validate session token on server upon app initialization
   useEffect(() => {
@@ -70,21 +101,29 @@ export default function App() {
           setCurrentUser(user);
           // Sync persisted tasks from database
           dataApi.fetchTasks().then((dbTasks) => {
-            if (dbTasks && dbTasks.length > 0) {
+            if (dbTasks !== null) {
+              skipNextTaskSyncRef.current = true;
               setTasks(dbTasks);
+              setActiveFocusTask((prev) =>
+                prev ? dbTasks.find((t) => t.id === prev.id && !t.completed) || null : null
+              );
             }
           });
           dataApi.fetchRoutines().then((dbRoutines) => {
             if (dbRoutines && dbRoutines.length > 0) {
+              skipNextRoutineSyncRef.current = true;
               setRoutines(dbRoutines);
             }
           });
           dataApi.fetchCompanionState().then((state) => {
             if (state) {
+              skipNextCompanionSyncRef.current = true;
               if (state.availableMinutes !== undefined) setAvailableMinutes(state.availableMinutes);
               if (state.pet) setPet(state.pet);
               if (state.activityLog) setActivityLog(state.activityLog);
               if (state.scratchpad !== undefined) setScratchpad(state.scratchpad);
+              if (state.archiveRetention) setArchiveRetention(state.archiveRetention);
+              setMilestoneDeadlines(Array.isArray(state.milestoneDeadlines) ? state.milestoneDeadlines : []);
             }
           });
         } else if (!ok && getStoredUser()) {
@@ -103,6 +142,7 @@ export default function App() {
 
   const [ambientNoise, setAmbientNoise] = useState<boolean>(false);
   const [isRetroLofiActive, setIsRetroLofiActive] = useState<boolean>(false);
+  const [isMusicPlaying, setIsMusicPlaying] = useState<boolean>(false);
 
   // Tasks & Responsibilities (Adaptive Task Matrix)
   const [tasks, setTasks] = useState<TaskItem[]>(() => {
@@ -195,6 +235,20 @@ export default function App() {
     );
   });
 
+  // Fixed Academic / Milestone Deadlines (Exams, Lab Evals, Quizzes, Demos)
+  const [milestoneDeadlines, setMilestoneDeadlines] = useState<MilestoneDeadline[]>(() => {
+    try {
+      const saved = localStorage.getItem('cozy_pixel_milestones_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // Ignore malformed cached milestones
+    }
+    return [];
+  });
+
   // Apply and persist typography font settings
   useEffect(() => {
     applyFontSettingsToDOM(fontSettings);
@@ -234,9 +288,21 @@ export default function App() {
     localStorage.setItem('cozy_pixel_available_mins', JSON.stringify(availableMinutes));
   }, [availableMinutes]);
 
+  useEffect(() => {
+    localStorage.setItem('cozy_pixel_archive_retention', archiveRetention);
+  }, [archiveRetention]);
+
+  useEffect(() => {
+    localStorage.setItem('cozy_pixel_milestones_v1', JSON.stringify(milestoneDeadlines));
+  }, [milestoneDeadlines]);
+
   // Synchronize tasks to persistent database whenever changed while logged in
   useEffect(() => {
     if (currentUser && getStoredToken()) {
+      if (skipNextTaskSyncRef.current) {
+        skipNextTaskSyncRef.current = false;
+        return;
+      }
       dataApi.syncTasks(tasks);
     }
   }, [tasks, currentUser]);
@@ -244,6 +310,10 @@ export default function App() {
   // Synchronize routines to persistent database
   useEffect(() => {
     if (currentUser && getStoredToken()) {
+      if (skipNextRoutineSyncRef.current) {
+        skipNextRoutineSyncRef.current = false;
+        return;
+      }
       dataApi.syncRoutines(routines);
     }
   }, [routines, currentUser]);
@@ -251,14 +321,20 @@ export default function App() {
   // Synchronize companion data to persistent database
   useEffect(() => {
     if (currentUser && getStoredToken()) {
+      if (skipNextCompanionSyncRef.current) {
+        skipNextCompanionSyncRef.current = false;
+        return;
+      }
       dataApi.saveCompanionState({
         availableMinutes,
         pet,
         activityLog,
         scratchpad,
+        archiveRetention,
+        milestoneDeadlines,
       });
     }
-  }, [availableMinutes, pet, activityLog, scratchpad, currentUser]);
+  }, [availableMinutes, pet, activityLog, scratchpad, archiveRetention, milestoneDeadlines, currentUser]);
 
   // Ambient rain noise handler
   const handleToggleAmbient = () => {
@@ -325,8 +401,8 @@ export default function App() {
         // If today just met or exceeded the daily focus target:
         if (prevMins < dailyTarget && newMins >= dailyTarget) {
           playVictoryFanfare(soundEnabled);
-          const computed = calculateDailyStreak(copy, dailyTarget);
-          recordStreakTargetMet(computed.currentStreak);
+          const computed = calculateDailyStreak(copy, dailyTarget, currentUser?.id);
+          recordStreakTargetMet(computed.currentStreak, currentUser?.id);
           setStreakToast({
             streak: computed.currentStreak,
             minutes: newMins,
@@ -388,8 +464,8 @@ export default function App() {
           level: newMins >= 60 ? 3 : newMins >= 30 ? 2 : 1,
         };
 
-        const computed = calculateDailyStreak(copy, dailyTarget);
-        recordStreakTargetMet(computed.currentStreak);
+        const computed = calculateDailyStreak(copy, dailyTarget, currentUser?.id);
+        recordStreakTargetMet(computed.currentStreak, currentUser?.id);
 
         if (prevMins < dailyTarget && newMins >= dailyTarget) {
           playVictoryFanfare(soundEnabled);
@@ -406,13 +482,17 @@ export default function App() {
 
     // Mark task completed if specified
     if (taskId) {
+      const finishedAt = Date.now();
       setTasks((prev) =>
         prev.map((t) => {
           if (t.id === taskId) {
             return {
               ...t,
               completed: true,
+              completedAt: finishedAt,
               status: 'completed',
+              remainingMinutes: 0,
+              actualMinutesSpent: (t.actualMinutesSpent || 0) + minutes,
               subtasks: t.subtasks.map((s) => ({ ...s, completed: true })),
             };
           }
@@ -424,9 +504,10 @@ export default function App() {
     }
   };
 
-  // Start focus on a selected task
+  // Start focus on a selected task (always use freshest task data)
   const handleStartFocusOnTask = (task: TaskItem) => {
-    setActiveFocusTask(task);
+    const freshTask = tasks.find((t) => t.id === task.id) || task;
+    setActiveFocusTask(freshTask);
     setCurrentTab('focus');
   };
 
@@ -461,6 +542,17 @@ export default function App() {
       )
     );
 
+    setActiveFocusTask((prev) =>
+      prev && prev.id === taskId
+        ? {
+            ...prev,
+            status: 'postponed',
+            postponeCount: nextCount,
+            lastPostponedAt: Date.now(),
+          }
+        : prev
+    );
+
     setLastScheduleEvent(
       createScheduleEvent(
         'task_postponed',
@@ -470,16 +562,79 @@ export default function App() {
     );
   };
 
-  // Interrupt task -> Preserves remaining work and makes task eligible for future recommendations
+  // Record partial focused minutes (used by interrupted sprints so daily streak, log, and pet stay consistent)
+  const recordFocusedMinutes = (minutes: number) => {
+    if (minutes <= 0) return;
+
+    const expGain = Math.max(1, minutes * 2);
+    setPet((prev) => {
+      const newExp = prev.exp + expGain;
+      const nextLevel = newExp >= prev.maxExp ? prev.level + 1 : prev.level;
+      const evolved = nextLevel > prev.level;
+
+      if (evolved) {
+        playVictoryFanfare(soundEnabled);
+        const stage = getCurrentPetStage(prev.id, nextLevel);
+        setEvolutionToast({
+          title: stage.title,
+          petName: prev.name,
+          species: prev.id,
+          level: nextLevel,
+        });
+        setTimeout(() => setEvolutionToast(null), 4500);
+      }
+
+      return {
+        ...prev,
+        level: nextLevel,
+        exp: newExp >= prev.maxExp ? newExp - prev.maxExp : newExp,
+        maxExp: evolved ? Math.round(prev.maxExp * 1.35) : prev.maxExp,
+        totalWorkExpEarned: (prev.totalWorkExpEarned || 0) + expGain,
+      };
+    });
+
+    const dailyTarget = currentUser?.dailyGoalMinutes || 30;
+    setActivityLog((prev) => {
+      const copy = [...prev];
+      const todayIdx = copy.length - 1;
+      if (todayIdx >= 0) {
+        const today = copy[todayIdx];
+        const prevMins = today.minutesFocused;
+        const newMins = prevMins + minutes;
+        copy[todayIdx] = {
+          ...today,
+          minutesFocused: newMins,
+          level: newMins >= 60 ? 3 : newMins >= 30 ? 2 : 1,
+        };
+
+        if (prevMins < dailyTarget && newMins >= dailyTarget) {
+          playVictoryFanfare(soundEnabled);
+          const computed = calculateDailyStreak(copy, dailyTarget, currentUser?.id);
+          recordStreakTargetMet(computed.currentStreak, currentUser?.id);
+          setStreakToast({
+            streak: computed.currentStreak,
+            minutes: newMins,
+            target: dailyTarget,
+          });
+          setTimeout(() => setStreakToast(null), 5000);
+        }
+      }
+      return copy;
+    });
+  };
+
+  // Interrupt task -> Preserves remaining work, logs elapsed focus progress, and makes task eligible for recommendations
   const handleInterruptTask = (taskId: string, elapsedMinutes?: number, remainingMinutes?: number) => {
     const target = tasks.find((t) => t.id === taskId);
     if (!target) return;
+    const elapsed = Math.max(0, elapsedMinutes || 0);
     const estimated = target.estimatedMinutes || 25;
     const currentRemaining = target.remainingMinutes ?? estimated;
     const finalRemaining =
       remainingMinutes !== undefined
         ? Math.max(1, remainingMinutes)
-        : Math.max(1, currentRemaining - (elapsedMinutes || 0));
+        : Math.max(1, currentRemaining - elapsed);
+    const interruptedTime = Date.now();
 
     setTasks((prev) =>
       prev.map((t) =>
@@ -488,17 +643,37 @@ export default function App() {
               ...t,
               status: 'interrupted',
               remainingMinutes: finalRemaining,
-              interruptedAt: Date.now(),
-              actualMinutesSpent: (t.actualMinutesSpent || 0) + (elapsedMinutes || 0),
+              interruptedAt: interruptedTime,
+              actualMinutesSpent: (t.actualMinutesSpent || 0) + elapsed,
+              lastInterruptionElapsed: elapsed,
             }
           : t
       )
     );
 
+    setActiveFocusTask((prev) =>
+      prev && prev.id === taskId
+        ? {
+            ...prev,
+            status: 'interrupted',
+            remainingMinutes: finalRemaining,
+            interruptedAt: interruptedTime,
+            actualMinutesSpent: (prev.actualMinutesSpent || 0) + elapsed,
+            lastInterruptionElapsed: elapsed,
+          }
+        : prev
+    );
+
+    if (elapsed > 0) {
+      recordFocusedMinutes(elapsed);
+    }
+
     setLastScheduleEvent(
       createScheduleEvent(
         'task_interrupted',
-        `"${target.title}" interrupted; ~${finalRemaining}m work preserved`,
+        elapsed > 0
+          ? `"${target.title}" interrupted after ${elapsed}m; ~${finalRemaining}m left`
+          : `"${target.title}" interrupted; ~${finalRemaining}m work preserved`,
         { taskId, taskTitle: target.title, newMinutes: finalRemaining }
       )
     );
@@ -577,7 +752,13 @@ export default function App() {
           return {
             ...t,
             completed: nextCompleted,
+            completedAt: nextCompleted ? Date.now() : undefined,
             status: nextCompleted ? 'completed' : 'pending',
+            remainingMinutes: nextCompleted
+              ? 0
+              : t.remainingMinutes && t.remainingMinutes > 0
+              ? t.remainingMinutes
+              : t.estimatedMinutes,
             subtasks: updatedSubtasks,
           };
         }
@@ -739,17 +920,31 @@ export default function App() {
     });
   };
 
-  // Add new task
+  // Add new task (with optional initial subtasks)
   const handleAddTask = (
     title: string,
     priority: 'urgent' | 'high' | 'normal' | 'low',
     deadline: string,
     estimatedMinutes: number,
     staminaPoints: 1 | 2 | 3,
-    category: 'academic' | 'project' | 'life' | 'wellness'
+    category: 'academic' | 'project' | 'life' | 'wellness',
+    initialSubtasks?: { title: string; estimatedMinutes?: number; staminaPoints?: 1 | 2 | 3 }[]
   ) => {
+    const taskId = `task-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const builtSubtasks: Subtask[] = Array.isArray(initialSubtasks)
+      ? initialSubtasks
+          .filter((s) => s && typeof s.title === 'string' && s.title.trim())
+          .map((s, idx) => ({
+            id: `sub-${taskId}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+            title: s.title.trim(),
+            estimatedMinutes: Math.max(2, Math.min(60, Math.round(Number(s.estimatedMinutes) || 10))),
+            staminaPoints: (s.staminaPoints || 1) as 1 | 2 | 3,
+            completed: false,
+          }))
+      : [];
+
     const newTask: TaskItem = {
-      id: `task-${Date.now()}`,
+      id: taskId,
       title,
       priority,
       deadline,
@@ -758,7 +953,7 @@ export default function App() {
       staminaPoints,
       completed: false,
       category,
-      subtasks: [],
+      subtasks: builtSubtasks,
       createdAt: Date.now(),
       status: 'pending',
       postponeCount: 0,
@@ -769,6 +964,31 @@ export default function App() {
       createScheduleEvent('task_added', `New task added: "${title}"`, {
         taskId: newTask.id,
         taskTitle: title,
+      })
+    );
+  };
+
+  // Restore a completed/archived task back to active schedule
+  const handleRestoreTask = (taskId: string) => {
+    const target = tasks.find((t) => t.id === taskId);
+    if (!target) return;
+    setTasks((prev) =>
+      prev.map((t) =>
+        t.id === taskId
+          ? {
+              ...t,
+              completed: false,
+              completedAt: undefined,
+              status: 'pending',
+              remainingMinutes: t.estimatedMinutes,
+            }
+          : t
+      )
+    );
+    setLastScheduleEvent(
+      createScheduleEvent('task_uncompleted', `Restored "${target.title}" from archive`, {
+        taskId,
+        taskTitle: target.title,
       })
     );
   };
@@ -786,11 +1006,19 @@ export default function App() {
     );
   };
 
-  // AI Task Decomposition (/api/breakdown)
-  const handleBreakdownTask = async (taskId: string) => {
+  // AI Custom Plan & Breakdown (/api/breakdown) - driven by user question/request
+  const handleBreakdownTask = async (
+    taskId: string,
+    mode: 'replace' | 'append' = 'replace',
+    userPrompt?: string
+  ): Promise<{ ok: boolean; planSummary?: string }> => {
     const task = tasks.find((t) => t.id === taskId);
-    if (!task) return;
+    if (!task) return { ok: false };
 
+    const existingTitles = task.subtasks.map((s) => s.title);
+    const effectiveMode = mode === 'append' && existingTitles.length > 0 ? 'append' : 'replace';
+
+    setBreakdownError(null);
     setIsBreakingDownId(taskId);
     try {
       const res = await fetch('/api/breakdown', {
@@ -798,32 +1026,51 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           taskTitle: task.title,
-          totalMinutes: task.estimatedMinutes,
+          userPrompt: userPrompt?.trim() || undefined,
+          totalMinutes: task.remainingMinutes ?? task.estimatedMinutes,
+          availableTime: availableMinutes,
+          existingSubtasks: existingTitles,
+          mode: effectiveMode,
         }),
       });
 
-      if (res.ok) {
-        const data = await res.json();
-        if (Array.isArray(data.subtasks) && data.subtasks.length > 0) {
-          const generated: Subtask[] = data.subtasks.map((s: any, idx: number) => ({
-            id: `sub-${Date.now()}-${idx}`,
-            title: s.title,
-            estimatedMinutes: s.estimatedMinutes || 10,
-            staminaPoints: s.staminaPoints || 1,
-            completed: false,
-          }));
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && Array.isArray(data.subtasks) && data.subtasks.length > 0) {
+        const batchPrefix = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        const generated: Subtask[] = data.subtasks.map((s: any, idx: number) => ({
+          id: `sub-${batchPrefix}-${idx}`,
+          title: s.title,
+          estimatedMinutes: s.estimatedMinutes || 10,
+          staminaPoints: s.staminaPoints || 1,
+          completed: false,
+        }));
 
-          setTasks((prev) =>
-            prev.map((t) => (t.id === taskId ? { ...t, subtasks: generated } : t))
-          );
-          if (activeFocusTask?.id === taskId) {
-            setActiveFocusTask((prev) => (prev ? { ...prev, subtasks: generated } : null));
-          }
-          playVictoryFanfare(soundEnabled);
+        setTasks((prev) =>
+          prev.map((t) => {
+            if (t.id !== taskId) return t;
+            const nextSubs = effectiveMode === 'append' ? [...t.subtasks, ...generated] : generated;
+            return { ...t, subtasks: nextSubs };
+          })
+        );
+        if (activeFocusTask?.id === taskId) {
+          setActiveFocusTask((prev) => {
+            if (!prev) return null;
+            const nextSubs = effectiveMode === 'append' ? [...prev.subtasks, ...generated] : generated;
+            return { ...prev, subtasks: nextSubs };
+          });
         }
+        playVictoryFanfare(soundEnabled);
+        return { ok: true, planSummary: typeof data.planSummary === 'string' ? data.planSummary : undefined };
+      } else {
+        setBreakdownError(data?.error || 'Could not generate AI plan right now. Please try again.');
+        setTimeout(() => setBreakdownError(null), 5500);
+        return { ok: false };
       }
     } catch (err) {
       console.error('Task breakdown error:', err);
+      setBreakdownError('Network error while asking AI to plan. Please try again.');
+      setTimeout(() => setBreakdownError(null), 5500);
+      return { ok: false };
     } finally {
       setIsBreakingDownId(null);
     }
@@ -862,11 +1109,42 @@ export default function App() {
       title,
       timeOfDay,
       iconName: 'sparkles',
-      streak: 1,
+      streak: 0,
       completedToday: false,
       staminaReward: 1,
     };
     setRoutines((prev) => [...prev, newR]);
+  };
+
+  // Fixed Exam / Lab Eval / Quiz / Demo Deadlines CRUD
+  const handleAddMilestone = (params: {
+    title: string;
+    kind: MilestoneKind;
+    date: string;
+    time?: string;
+    courseOrNote?: string;
+  }) => {
+    const newMilestone: MilestoneDeadline = {
+      id: `ms-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      title: params.title.trim(),
+      kind: params.kind,
+      date: params.date,
+      time: params.time || undefined,
+      courseOrNote: params.courseOrNote?.trim() || undefined,
+      completed: false,
+      createdAt: Date.now(),
+    };
+    setMilestoneDeadlines((prev) => [...prev, newMilestone]);
+  };
+
+  const handleToggleMilestone = (id: string) => {
+    setMilestoneDeadlines((prev) =>
+      prev.map((m) => (m.id === id ? { ...m, completed: !m.completed } : m))
+    );
+  };
+
+  const handleDeleteMilestone = (id: string) => {
+    setMilestoneDeadlines((prev) => prev.filter((m) => m.id !== id));
   };
 
   // Feed treat to pet - ONLY works when user has earned treats from work!
@@ -922,10 +1200,12 @@ export default function App() {
       totalWorkExpEarned: 0,
     });
     setScratchpad('• Take gentle breaths.\n• You do not have to do everything at once.');
+    setMilestoneDeadlines([]);
   };
 
   // User Authentication Handlers
   const handleLogout = async () => {
+    const prevUserId = currentUser?.id;
     try {
       await authApi.logout();
     } catch {
@@ -933,48 +1213,125 @@ export default function App() {
     }
     setStoredUser(null);
     setStoredToken(null);
+    setIsTimerRunning(false);
+    setIsQuestZenMode(false);
+    setActiveFocusTask(null);
+    setMilestoneDeadlines([]);
+    localStorage.removeItem('cozy_pixel_milestones_v1');
+    localStorage.removeItem('cozy_pixel_quest_checkpoints_v1');
+    resetStreakStorage(prevUserId);
     setCurrentUser(null);
     setLogoutNotice('Cartridge ejected safely! Your session has been revoked and progress stored in database.');
     playMechanicalClick(soundEnabled);
   };
 
   const handleLoginSuccess = async (user: AuthUser, isNewUser: boolean, token?: string) => {
-    setCurrentUser(user);
     setStoredUser(user);
     if (token) {
       setStoredToken(token);
     }
     setLogoutNotice(null);
+    setIsQuestZenMode(false);
+    setIsTimerRunning(false);
 
-    // Fetch existing persisted tasks from SQLite database
-    const dbTasks = await dataApi.fetchTasks();
-    const dbRoutines = await dataApi.fetchRoutines();
-    const dbState = await dataApi.fetchCompanionState();
+    if (isNewUser) {
+      // Brand new account: strictly 0 progress everywhere except starter routines as a base
+      localStorage.removeItem('cozy_pixel_quest_checkpoints_v1');
+      localStorage.removeItem('cozy_pixel_milestones_v1');
+      resetStreakStorage(user.id);
+
+      const zeroPet: PetState = {
+        id: 'sprout',
+        name: 'Sprout',
+        level: 0,
+        exp: 0,
+        maxExp: 30,
+        mood: 'sleeping',
+        berriesAvailable: 0,
+        berriesFed: 0,
+        totalWorkExpEarned: 0,
+      };
+      const baseRoutines = scopeRoutinesForUser(NEW_USER_ROUTINES, user.id);
+      const welcomeNote = `• Welcome to focus.os, ${user.name}!\n• Academic focus: ${user.studyMajor || 'Your studies'}\n• Daily Target: ${user.dailyGoalMinutes || 30} minutes\n• Fresh Level 0 Cartridge initialized with daily routines as your base. Add a task in Planner when ready!`;
+
+      skipNextTaskSyncRef.current = true;
+      skipNextRoutineSyncRef.current = true;
+      skipNextCompanionSyncRef.current = true;
+
+      setTasks([]);
+      setActiveFocusTask(null);
+      setRoutines(baseRoutines);
+      setAvailableMinutes(30);
+      setArchiveRetention('week');
+      setMilestoneDeadlines([]);
+      setPet(zeroPet);
+      setActivityLog(NEW_USER_WEEK_ACTIVITY);
+      setScratchpad(welcomeNote);
+      setCurrentUser(user);
+
+      await Promise.all([
+        dataApi.syncTasks([]),
+        dataApi.syncRoutines(baseRoutines),
+        dataApi.saveCompanionState({
+          availableMinutes: 30,
+          pet: zeroPet,
+          activityLog: NEW_USER_WEEK_ACTIVITY,
+          scratchpad: welcomeNote,
+          archiveRetention: 'week',
+          milestoneDeadlines: [],
+        }),
+      ]);
+
+      setCurrentTab('whatnow');
+      return;
+    }
+
+    skipNextCompanionSyncRef.current = true;
+    setCurrentUser(user);
+
+    // Fetch existing persisted tasks from SQLite database for returning / demo users
+    const [dbTasks, dbRoutines, dbState] = await Promise.all([
+      dataApi.fetchTasks(),
+      dataApi.fetchRoutines(),
+      dataApi.fetchCompanionState(),
+    ]);
 
     if (dbTasks && dbTasks.length > 0) {
+      skipNextTaskSyncRef.current = true;
       setTasks(dbTasks);
-      setActiveFocusTask(dbTasks[0]);
-    } else if (isNewUser || user.id === 'usr-demo-0' || user.username === 'taylor' || user.username === 'student') {
-      // Initialize Level 0 starter cartridge and persist to DB
-      const starterTasks = NEW_USER_INITIAL_TASKS;
+      setActiveFocusTask(dbTasks.find((t) => !t.completed) || null);
+    } else if (user.id === 'usr-demo-0' || user.username === 'student') {
+      const starterTasks = scopeTasksForUser(NEW_USER_INITIAL_TASKS, user.id);
       setTasks(starterTasks);
-      setActiveFocusTask(starterTasks[0]);
-      dataApi.syncTasks(starterTasks);
+      setActiveFocusTask(starterTasks.find((t) => !t.completed) || null);
+    } else if (dbTasks !== null) {
+      skipNextTaskSyncRef.current = true;
+      setTasks([]);
+      setActiveFocusTask(null);
+    } else {
+      const starterTasks = scopeTasksForUser(INITIAL_TASKS, user.id);
+      setTasks(starterTasks);
+      setActiveFocusTask(starterTasks.find((t) => !t.completed) || null);
     }
 
     if (dbRoutines && dbRoutines.length > 0) {
+      skipNextRoutineSyncRef.current = true;
       setRoutines(dbRoutines);
-    } else if (isNewUser || user.id === 'usr-demo-0') {
-      setRoutines(NEW_USER_ROUTINES);
-      dataApi.syncRoutines(NEW_USER_ROUTINES);
+    } else {
+      setRoutines(scopeRoutinesForUser(NEW_USER_ROUTINES, user.id));
     }
 
     if (dbState) {
+      skipNextCompanionSyncRef.current = true;
       if (dbState.availableMinutes !== undefined) setAvailableMinutes(dbState.availableMinutes);
       if (dbState.pet) setPet(dbState.pet);
       if (dbState.activityLog) setActivityLog(dbState.activityLog);
       if (dbState.scratchpad !== undefined) setScratchpad(dbState.scratchpad);
-    } else if (isNewUser || user.id === 'usr-demo-0') {
+      if (dbState.archiveRetention) setArchiveRetention(dbState.archiveRetention);
+      setMilestoneDeadlines(Array.isArray(dbState.milestoneDeadlines) ? dbState.milestoneDeadlines : []);
+    } else {
+      skipNextCompanionSyncRef.current = true;
+      resetStreakStorage(user.id);
       const freshPet: PetState = {
         id: 'sprout',
         name: 'Sprout',
@@ -982,35 +1339,56 @@ export default function App() {
         exp: 0,
         maxExp: 30,
         mood: 'sleeping',
-        berriesAvailable: 1,
+        berriesAvailable: 0,
         berriesFed: 0,
         totalWorkExpEarned: 0,
       };
       setPet(freshPet);
       setActivityLog(NEW_USER_WEEK_ACTIVITY);
-      setScratchpad(
-        `• Welcome to focus.os, ${user.name}!\n• Academic focus: ${user.studyMajor || 'Your studies'}\n• Daily Target: ${user.dailyGoalMinutes || 30} minutes\n• Level 0 Cartridge initialized. Take your first gentle 5-minute study sprint to awaken Sprout!`
-      );
+      setArchiveRetention('week');
+      setMilestoneDeadlines([]);
+      localStorage.removeItem('cozy_pixel_milestones_v1');
+      const baseNote = `• Welcome to focus.os, ${user.name}!\n• Academic focus: ${user.studyMajor || 'Your studies'}\n• Daily Target: ${user.dailyGoalMinutes || 30} minutes\n• Level 0 Cartridge initialized.`;
+      setScratchpad(baseNote);
       dataApi.saveCompanionState({
         availableMinutes: 30,
         pet: freshPet,
         activityLog: NEW_USER_WEEK_ACTIVITY,
-        scratchpad: `• Welcome to focus.os, ${user.name}!\n• Level 0 Cartridge initialized.`,
+        scratchpad: baseNote,
+        archiveRetention: 'week',
+        milestoneDeadlines: [],
       });
     }
 
     setCurrentTab('whatnow');
   };
 
-  // If user is not authenticated, show ONLY the standalone Login/Signup page
+  // Animated Start Splash shown on app launch before Login / Workspace
+  if (!hasEnteredApp) {
+    return (
+      <StartPage
+        soundEnabled={soundEnabled}
+        onComplete={() => {
+          setInitialAuthMode('login');
+          setHasEnteredApp(true);
+        }}
+      />
+    );
+  }
+
+  // If user is not authenticated, show standalone Login/Signup page
   if (!currentUser) {
     return (
       <div className="min-h-screen bg-[#FAF8F5] text-[#2D3142] flex flex-col font-sans selection:bg-[#B4C5E4]">
         <AuthScreen
-          onLoginSuccess={handleLoginSuccess}
+          onLoginSuccess={(user, isNew, token) => {
+            setHasEnteredApp(true);
+            handleLoginSuccess(user, isNew, token);
+          }}
           soundEnabled={soundEnabled}
           onToggleSound={() => setSoundEnabled(!soundEnabled)}
           logoutNotice={logoutNotice}
+          initialAuthMode={initialAuthMode}
         />
       </div>
     );
@@ -1018,26 +1396,29 @@ export default function App() {
 
   const activeTasksCount = tasks.filter((t) => !t.completed).length;
   const dailyTargetMinutes = currentUser?.dailyGoalMinutes || 30;
-  const streakInfo = calculateDailyStreak(activityLog, dailyTargetMinutes);
+  const streakInfo = calculateDailyStreak(activityLog, dailyTargetMinutes, currentUser?.id);
+  const hideChromeForZen = isQuestZenMode && currentTab === 'focus';
 
   return (
     <div className="min-h-screen bg-[#FAF8F5] text-[#2D3142] flex flex-col font-sans selection:bg-[#B4C5E4] max-w-full overflow-x-hidden">
       {/* Handheld Console Chassis Bezel Outer Shell */}
       <div className="flex-1 flex flex-col max-w-full overflow-x-hidden">
-        {/* Top Hardware Bezel Header */}
-        <ConsoleHeader
-          soundEnabled={soundEnabled}
-          onToggleSound={() => setSoundEnabled(!soundEnabled)}
-          ambientNoise={ambientNoise}
-          onToggleAmbient={handleToggleAmbient}
-          currentUser={currentUser}
-          onOpenAuth={handleLogout}
-          onLogout={handleLogout}
-          onOpenSettings={() => {
-            setSettingsInitialTab('fonts');
-            setIsSettingsOpen(true);
-          }}
-        />
+        {/* Top Hardware Bezel Header (hidden during active Quest Zen Mode) */}
+        {!hideChromeForZen && (
+          <ConsoleHeader
+            soundEnabled={soundEnabled}
+            onToggleSound={() => setSoundEnabled(!soundEnabled)}
+            ambientNoise={ambientNoise}
+            onToggleAmbient={handleToggleAmbient}
+            currentUser={currentUser}
+            onOpenAuth={handleLogout}
+            onLogout={handleLogout}
+            onOpenSettings={() => {
+              setSettingsInitialTab('fonts');
+              setIsSettingsOpen(true);
+            }}
+          />
+        )}
 
         {/* Floating Pet Evolution Notification Toast */}
         {evolutionToast && (
@@ -1093,29 +1474,54 @@ export default function App() {
           </div>
         )}
 
-        {/* Console Main Body Area */}
-        <main className="flex-1 max-w-5xl w-full mx-auto px-2.5 sm:px-6 py-2.5 sm:py-4 pb-28 md:pb-8 flex flex-col space-y-3 sm:space-y-4">
-          {/* Navigation Tabs (Top bar on desktop, bottom docked bar on mobile) */}
-          <NavigationTabs
-            currentTab={currentTab}
-            onSelectTab={(tab) => setCurrentTab(tab)}
-            soundEnabled={soundEnabled}
-            activeTasksCount={activeTasksCount}
-            isTimerRunning={isTimerRunning}
-            ambientNoise={ambientNoise}
-            onToggleAmbient={handleToggleAmbient}
-            onToggleSound={() => setSoundEnabled((prev) => !prev)}
-            currentUser={currentUser}
-            onOpenAuth={() => setCurrentUser(null)}
-            onLogout={handleLogout}
-            onOpenSettings={() => {
-              setSettingsInitialTab('fonts');
-              setIsSettingsOpen(true);
-            }}
-          />
+        {/* Floating Breakdown API Error Toast */}
+        {breakdownError && (
+          <div className="fixed top-3 inset-x-3 sm:inset-x-auto sm:right-6 sm:w-96 z-50 p-3 bg-[#FFF1F0] border-2 border-[#BA1A1A] rounded-lg pixel-shadow-sm flex items-start justify-between gap-2.5">
+            <div className="min-w-0 flex-1">
+              <div className="font-mono text-[10px] font-bold text-[#BA1A1A] uppercase tracking-wider">
+                Task Breakdown Error
+              </div>
+              <div className="font-sans text-xs text-[#2D3142] mt-0.5 break-words">
+                {breakdownError}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setBreakdownError(null)}
+              aria-label="Dismiss breakdown error"
+              className="px-1.5 py-0.5 font-mono text-xs font-bold text-[#BA1A1A] hover:bg-[#ffdad6] rounded-xs shrink-0"
+            >
+              ×
+            </button>
+          </div>
+        )}
 
-          {/* Virtual Companion Pet - Shown on other tabs; hidden on Focus tab where the interactive Focus Quest Pet takes center stage */}
-          {currentTab !== 'focus' && (
+        {/* Console Main Body Area */}
+        <main className={`flex-1 max-w-5xl w-full mx-auto px-2.5 sm:px-6 py-2.5 sm:py-4 flex flex-col space-y-3 sm:space-y-4 ${hideChromeForZen ? 'pb-6 justify-center' : 'pb-28 md:pb-8'}`}>
+          {/* Navigation Tabs (hidden during active Quest Zen Mode) */}
+          {!hideChromeForZen && (
+            <NavigationTabs
+              currentTab={currentTab}
+              onSelectTab={(tab) => setCurrentTab(tab)}
+              soundEnabled={soundEnabled}
+              activeTasksCount={activeTasksCount}
+              isTimerRunning={isTimerRunning}
+              isMusicActive={isMusicPlaying || isRetroLofiActive}
+              ambientNoise={ambientNoise}
+              onToggleAmbient={handleToggleAmbient}
+              onToggleSound={() => setSoundEnabled((prev) => !prev)}
+              currentUser={currentUser}
+              onOpenAuth={() => setCurrentUser(null)}
+              onLogout={handleLogout}
+              onOpenSettings={() => {
+                setSettingsInitialTab('fonts');
+                setIsSettingsOpen(true);
+              }}
+            />
+          )}
+
+          {/* Virtual Companion Pet - Shown on other tabs; hidden on Focus tab */}
+          {currentTab !== 'focus' && !hideChromeForZen && (
             <PixelPet
               pet={pet}
               onFeedBerry={handleFeedBerry}
@@ -1131,8 +1537,8 @@ export default function App() {
 
           {/* Active Screen Display Area */}
           <div className="w-full transition-all">
-            {/* Screen 1: Focus Engine & Objective */}
-            {currentTab === 'focus' && (
+            {/* Screen 1: Focus Engine & Objective (kept mounted so running/paused sprints stay alive across tabs) */}
+            <div className={currentTab === 'focus' ? 'block' : 'hidden'}>
               <FocusScreen
                 soundEnabled={soundEnabled}
                 onSessionComplete={handleSessionComplete}
@@ -1154,8 +1560,12 @@ export default function App() {
                 onToggleRetroLofi={handleToggleRetroLofi}
                 onOpenMusicTab={() => setCurrentTab('music')}
                 onInterruptTask={handleInterruptTask}
+                onRecordPartialFocus={recordFocusedMinutes}
+                onZenModeChange={setIsQuestZenMode}
+                musicDeck={musicDeckSnapshot}
+                musicControlRef={musicControlRef}
               />
-            )}
+            </div>
 
             {/* Screen 2: "What Should I Do Now?" Adaptive Prioritization Recommender */}
             {currentTab === 'whatnow' && (
@@ -1163,6 +1573,7 @@ export default function App() {
                 tasks={tasks}
                 onStartFocusOnTask={handleStartFocusOnTask}
                 onBreakdownTask={handleBreakdownTask}
+                isBreakingDownId={isBreakingDownId}
                 onPostponeTask={handlePostponeTask}
                 onInterruptTask={handleInterruptTask}
                 onCompleteTask={handleToggleTask}
@@ -1170,6 +1581,10 @@ export default function App() {
                 availableMinutes={availableMinutes}
                 onUpdateAvailableMinutes={handleUpdateAvailableMinutes}
                 lastScheduleEvent={lastScheduleEvent}
+                milestones={milestoneDeadlines}
+                onAddMilestone={handleAddMilestone}
+                onToggleMilestone={handleToggleMilestone}
+                onDeleteMilestone={handleDeleteMilestone}
                 soundEnabled={soundEnabled}
               />
             )}
@@ -1190,6 +1605,12 @@ export default function App() {
                 onInterruptTask={handleInterruptTask}
                 soundEnabled={soundEnabled}
                 isBreakingDownId={isBreakingDownId}
+                availableMinutes={availableMinutes}
+                archiveRetention={archiveRetention}
+                onOpenArchiveSettings={() => {
+                  setSettingsInitialTab('archive');
+                  setIsSettingsOpen(true);
+                }}
               />
             )}
 
@@ -1203,26 +1624,28 @@ export default function App() {
               />
             )}
 
-            {/* Screen 5: Spotify & Apple Music Controller */}
-            {currentTab === 'music' && (
+            {/* Screen 5: Vinyl Music Deck (kept mounted offscreen when inactive so music never stops across tabs) */}
+            <div
+              className={
+                currentTab === 'music'
+                  ? 'block'
+                  : 'fixed -left-[9999px] top-0 w-[360px] h-[1px] overflow-hidden opacity-0 pointer-events-none'
+              }
+              aria-hidden={currentTab !== 'music'}
+            >
               <MusicController
                 soundEnabled={soundEnabled}
                 isRetroLofiActive={isRetroLofiActive}
                 onToggleRetroLofi={handleToggleRetroLofi}
-              />
-            )}
-
-            {/* Screen 6: Sensory Calm, Breath Pacer & Grounding */}
-            {currentTab === 'sensory' && (
-              <SensoryScreen
-                soundEnabled={soundEnabled}
+                onPlayingStateChange={setIsMusicPlaying}
+                userName={currentUser.name}
+                pet={pet}
                 ambientNoise={ambientNoise}
                 onToggleAmbient={handleToggleAmbient}
-                isRetroLofiActive={isRetroLofiActive}
-                onToggleRetroLofi={handleToggleRetroLofi}
-                onNavigateToMusic={() => setCurrentTab('music')}
+                deckRef={musicControlRef}
+                onDeckSnapshotChange={setMusicDeckSnapshot}
               />
-            )}
+            </div>
 
             {/* Screen 7: Memory Cartridge, Activity Heatmap & Brain Dump */}
             {currentTab === 'cartridge' && (
@@ -1236,7 +1659,10 @@ export default function App() {
                 currentUser={currentUser}
                 onLogout={handleLogout}
                 onSwitchAccount={handleLogout}
-                onOpenSettings={() => setIsSettingsOpen(true)}
+                onOpenSettings={() => {
+                  setSettingsInitialTab('archive');
+                  setIsSettingsOpen(true);
+                }}
                 streakInfo={streakInfo}
               />
             )}
@@ -1256,6 +1682,12 @@ export default function App() {
           ambientNoise={ambientNoise}
           onToggleAmbient={handleToggleAmbient}
           initialTab={settingsInitialTab}
+          tasks={tasks}
+          archiveRetention={archiveRetention}
+          onUpdateArchiveRetention={setArchiveRetention}
+          onRestoreTask={handleRestoreTask}
+          onDeleteTask={handleDeleteTask}
+          userName={currentUser.name}
         />
       </div>
     </div>

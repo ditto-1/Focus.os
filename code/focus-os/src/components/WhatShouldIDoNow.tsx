@@ -18,18 +18,28 @@ import {
   ChevronDown,
   ChevronUp,
   History,
+  Lock,
+  MessageSquare,
+  Loader2,
+  X,
 } from 'lucide-react';
-import { TaskItem, ScheduleChangeEvent } from '../types';
+import { TaskItem, ScheduleChangeEvent, MilestoneDeadline, MilestoneKind } from '../types';
 import { playMechanicalClick, playChiptuneBeep, playQuestComplete } from '../utils/audio';
 import {
   calculateAdaptiveSchedule,
   createScheduleEvent,
 } from '../utils/adaptiveScheduler';
+import { DeadlinesBoard } from './DeadlinesBoard';
 
 interface WhatShouldIDoNowProps {
   tasks: TaskItem[];
   onStartFocusOnTask: (task: TaskItem) => void;
-  onBreakdownTask: (taskId: string) => void;
+  onBreakdownTask: (
+    taskId: string,
+    mode?: 'replace' | 'append',
+    userPrompt?: string
+  ) => Promise<{ ok: boolean; planSummary?: string }>;
+  isBreakingDownId?: string | null;
   onPostponeTask?: (taskId: string) => void;
   onInterruptTask?: (taskId: string, elapsedMinutes?: number, remainingMinutes?: number) => void;
   onCompleteTask?: (taskId: string) => void;
@@ -37,6 +47,16 @@ interface WhatShouldIDoNowProps {
   availableMinutes?: number;
   onUpdateAvailableMinutes?: (minutes: number) => void;
   lastScheduleEvent?: ScheduleChangeEvent | null;
+  milestones?: MilestoneDeadline[];
+  onAddMilestone?: (params: {
+    title: string;
+    kind: MilestoneKind;
+    date: string;
+    time?: string;
+    courseOrNote?: string;
+  }) => void;
+  onToggleMilestone?: (id: string) => void;
+  onDeleteMilestone?: (id: string) => void;
   soundEnabled: boolean;
 }
 
@@ -44,6 +64,7 @@ export const WhatShouldIDoNow: React.FC<WhatShouldIDoNowProps> = ({
   tasks,
   onStartFocusOnTask,
   onBreakdownTask,
+  isBreakingDownId,
   onPostponeTask,
   onInterruptTask,
   onCompleteTask,
@@ -51,6 +72,10 @@ export const WhatShouldIDoNow: React.FC<WhatShouldIDoNowProps> = ({
   availableMinutes: externalAvailableMinutes,
   onUpdateAvailableMinutes,
   lastScheduleEvent: externalLastScheduleEvent,
+  milestones = [],
+  onAddMilestone,
+  onToggleMilestone,
+  onDeleteMilestone,
   soundEnabled,
 }) => {
   // Local available window state if external prop not passed
@@ -61,6 +86,13 @@ export const WhatShouldIDoNow: React.FC<WhatShouldIDoNowProps> = ({
   const [showCustomTime, setShowCustomTime] = useState<boolean>(false);
   const [customTimeInput, setCustomTimeInput] = useState<string>(String(availableMinutes));
   const [showAllRanked, setShowAllRanked] = useState<boolean>(false);
+
+  // Ask AI Plan request state
+  const [showAskAiBox, setShowAskAiBox] = useState<boolean>(false);
+  const [askAiQuestion, setAskAiQuestion] = useState<string>('');
+  const [askAiMode, setAskAiMode] = useState<'append' | 'replace'>('append');
+  const [askAiError, setAskAiError] = useState<string | null>(null);
+  const [askAiPlanNote, setAskAiPlanNote] = useState<{ taskId: string; summary: string } | null>(null);
 
   // Interruption modal / popover state
   const [interruptingTaskId, setInterruptingTaskId] = useState<string | null>(null);
@@ -404,15 +436,16 @@ export const WhatShouldIDoNow: React.FC<WhatShouldIDoNowProps> = ({
             </ul>
           </div>
 
-          {/* Interactive Subtasks Checklist */}
+          {/* Locked Additional Steps Preview (unlocked once Quest is started) */}
           {bestMatch.task.subtasks.length > 0 && (
             <div className="bg-[#FAF8F5] border-2 border-[#2D3142] p-3 rounded-xs space-y-2">
-              <div className="flex items-center justify-between font-mono text-[11px] font-bold text-[#2D3142]">
+              <div className="flex flex-wrap items-center justify-between gap-1.5 font-mono text-[11px] font-bold text-[#2D3142]">
                 <span>
-                  Actionable Steps ({bestMatch.task.subtasks.filter((s) => s.completed).length}/{bestMatch.task.subtasks.length} done):
+                  Additional Steps ({bestMatch.task.subtasks.filter((s) => s.completed).length}/{bestMatch.task.subtasks.length} done):
                 </span>
-                <span className="text-[10px] text-[#2D3142]/60 font-sans">
-                  Tap step to check off
+                <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 bg-[#F2EFE9] border border-[#2D3142]/40 text-[#2D3142]/75 font-mono rounded-xs">
+                  <Lock className="w-3 h-3 shrink-0" />
+                  <span>Start quest to unlock</span>
                 </span>
               </div>
 
@@ -430,45 +463,36 @@ export const WhatShouldIDoNow: React.FC<WhatShouldIDoNowProps> = ({
                 />
               </div>
 
-              <div className="space-y-1.5 pt-1">
+              <div className="space-y-1.5 pt-1 opacity-85">
                 {bestMatch.task.subtasks.map((sub) => (
-                  <button
-                    type="button"
+                  <div
                     key={sub.id}
                     id={`recommended-subtask-${sub.id}`}
-                    onClick={() => {
-                      if (onToggleSubtask) {
-                        if (!sub.completed) playQuestComplete(soundEnabled);
-                        else playMechanicalClick(soundEnabled);
-                        onToggleSubtask(bestMatch.task.id, sub.id);
-                      }
-                    }}
-                    className={`pixel-btn w-full min-h-[40px] flex items-center justify-between gap-2.5 p-2 px-2.5 border border-[#2D3142] rounded-xs text-left transition-colors cursor-pointer select-none ${
-                      sub.completed
-                        ? 'bg-[#E4DFD5]/60 text-[#2D3142]/60'
-                        : 'bg-[#FAF8F5] hover:bg-[#CADBFB]'
+                    aria-disabled="true"
+                    className={`w-full min-h-[38px] flex items-center justify-between gap-2.5 p-2 px-2.5 border border-[#2D3142]/40 rounded-xs text-left select-none ${
+                      sub.completed ? 'bg-[#E4DFD5]/60 text-[#2D3142]/60' : 'bg-[#F2EFE9]/70 text-[#2D3142]/80'
                     }`}
                   >
                     <div className="flex items-center gap-2.5 min-w-0 flex-1">
                       <div
-                        className={`w-4 h-4 rounded-xs border-2 border-[#2D3142] flex items-center justify-center shrink-0 ${
+                        className={`w-4 h-4 rounded-xs border border-[#2D3142]/60 flex items-center justify-center shrink-0 ${
                           sub.completed ? 'bg-[#7FB685] text-[#2D3142]' : 'bg-[#FAF8F5]'
                         }`}
                       >
-                        {sub.completed && <Check className="w-3 h-3 stroke-[3]" />}
+                        {sub.completed ? <Check className="w-3 h-3 stroke-[3]" /> : <Lock className="w-2.5 h-2.5 text-[#2D3142]/45" />}
                       </div>
                       <span
                         className={`font-sans text-xs leading-snug break-words ${
-                          sub.completed ? 'line-through text-[#2D3142]/60' : 'font-medium text-[#2D3142]'
+                          sub.completed ? 'line-through text-[#2D3142]/60' : 'font-medium text-[#2D3142]/85'
                         }`}
                       >
                         {sub.title}
                       </span>
                     </div>
-                    <span className="font-mono text-[10px] text-[#2D3142]/70 shrink-0">
+                    <span className="font-mono text-[10px] text-[#2D3142]/65 shrink-0">
                       ~{sub.estimatedMinutes}m · {sub.staminaPoints || 1} SP
                     </span>
-                  </button>
+                  </div>
                 ))}
               </div>
             </div>
@@ -508,21 +532,125 @@ export const WhatShouldIDoNow: React.FC<WhatShouldIDoNowProps> = ({
                 </button>
               )}
 
-              {/* AI Breakdown if no subtasks */}
-              {bestMatch.task.subtasks.length === 0 && (
-                <button
-                  id="breakdown-recommended-task-btn"
-                  onClick={() => {
-                    playMechanicalClick(soundEnabled);
-                    onBreakdownTask(bestMatch.task.id);
-                  }}
-                  className="pixel-btn min-h-[44px] sm:min-h-[48px] flex items-center justify-center gap-1.5 px-3 py-2 bg-[#FAF8F5] hover:bg-[#F2EFE9] border-2 border-[#2D3142] font-mono text-xs font-bold text-[#2D3142] pixel-shadow-sm rounded-xs whitespace-nowrap shrink-0"
-                >
-                  <Sparkles className="w-4 h-4 text-[#F4A261] shrink-0" />
-                  <span>Break Down</span>
-                </button>
-              )}
+              {/* Ask AI to Make a Plan / Break Down Steps */}
+              <button
+                id="breakdown-recommended-task-btn"
+                type="button"
+                onClick={() => {
+                  playMechanicalClick(soundEnabled);
+                  setShowAskAiBox((prev) => !prev);
+                  setAskAiError(null);
+                }}
+                className={`pixel-btn min-h-[44px] sm:min-h-[48px] flex items-center justify-center gap-1.5 px-3 py-2 border-2 border-[#2D3142] font-mono text-xs font-bold text-[#2D3142] pixel-shadow-sm rounded-xs whitespace-nowrap shrink-0 ${
+                  showAskAiBox ? 'bg-[#F8C390]' : 'bg-[#FAF8F5] hover:bg-[#F2EFE9]'
+                }`}
+              >
+                <MessageSquare className="w-4 h-4 text-[#35693F] shrink-0" />
+                <span>Ask AI Plan</span>
+              </button>
             </div>
+
+            {askAiPlanNote && askAiPlanNote.taskId === bestMatch.task.id && (
+              <div className="px-2.5 py-2 bg-[#EBF3EC] border border-[#35693F] rounded-xs font-sans text-xs text-[#2D3142]">
+                <strong className="font-mono text-[10px] text-[#35693F]">AI Plan:</strong> {askAiPlanNote.summary}
+              </div>
+            )}
+
+            {/* Inline Ask AI Plan Request Box */}
+            {showAskAiBox && (
+              <div className="bg-[#FAF8F5] border-2 border-[#2D3142] p-3 rounded-xs space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-[11px] font-bold text-[#2D3142] flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5 text-[#F4A261]" />
+                    <span>Ask AI what to break down or plan</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowAskAiBox(false)}
+                    className="p-0.5 text-[#2D3142]/60 hover:text-[#2D3142]"
+                    aria-label="Close Ask AI panel"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <textarea
+                  id="recommended-ask-ai-input"
+                  rows={2}
+                  value={askAiQuestion}
+                  onChange={(e) => {
+                    setAskAiQuestion(e.target.value);
+                    if (askAiError) setAskAiError(null);
+                  }}
+                  placeholder="Write your question or request (e.g. 'Help me start just the first section in 15m', 'Break down the hardest part into tiny steps')..."
+                  className="w-full px-2.5 py-1.5 bg-[#FAF8F5] border border-[#2D3142] font-sans text-xs text-[#2D3142] pixel-inset-soft focus:outline-none rounded-xs"
+                />
+
+                {askAiError && (
+                  <p className="font-sans text-[11px] text-[#BA1A1A]">{askAiError}</p>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  {bestMatch.task.subtasks.length > 0 ? (
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setAskAiMode('append')}
+                        className={`px-2 py-0.5 border border-[#2D3142] font-mono text-[10px] font-bold rounded-xs ${
+                          askAiMode === 'append' ? 'bg-[#7FB685] text-[#2D3142]' : 'bg-[#F2EFE9] text-[#2D3142]/70'
+                        }`}
+                      >
+                        Add to Steps
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAskAiMode('replace')}
+                        className={`px-2 py-0.5 border border-[#2D3142] font-mono text-[10px] font-bold rounded-xs ${
+                          askAiMode === 'replace' ? 'bg-[#CADBFB] text-[#2D3142]' : 'bg-[#F2EFE9] text-[#2D3142]/70'
+                        }`}
+                      >
+                        Replace Steps
+                      </button>
+                    </div>
+                  ) : (
+                    <span className="font-sans text-[10px] text-[#2D3142]/70">
+                      AI will tailor steps directly to your question.
+                    </span>
+                  )}
+
+                  <button
+                    type="button"
+                    id="recommended-ask-ai-submit-btn"
+                    disabled={isBreakingDownId === bestMatch.task.id}
+                    onClick={async () => {
+                      const q = askAiQuestion.trim();
+                      if (!q) {
+                        setAskAiError('Write what you want to break down or ask AI for a plan first.');
+                        return;
+                      }
+                      playMechanicalClick(soundEnabled);
+                      const mode = bestMatch.task.subtasks.length > 0 ? askAiMode : 'replace';
+                      const res = await onBreakdownTask(bestMatch.task.id, mode, q);
+                      if (res.ok) {
+                        setAskAiQuestion('');
+                        setShowAskAiBox(false);
+                        if (res.planSummary) {
+                          setAskAiPlanNote({ taskId: bestMatch.task.id, summary: res.planSummary });
+                        }
+                      }
+                    }}
+                    className="pixel-btn min-h-[34px] px-3 py-1 bg-[#7FB685] hover:bg-[#A3CFAB] border border-[#2D3142] font-mono text-[11px] font-bold text-[#2D3142] rounded-xs flex items-center gap-1.5 ml-auto"
+                  >
+                    {isBreakingDownId === bestMatch.task.id ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Sparkles className="w-3.5 h-3.5" />
+                    )}
+                    <span>{isBreakingDownId === bestMatch.task.id ? 'Planning...' : 'Create Plan'}</span>
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Adaptive Rescheduling Adjusters: Postpone & Interrupt Buttons */}
             <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-[#2D3142]/20">
@@ -644,7 +772,7 @@ export const WhatShouldIDoNow: React.FC<WhatShouldIDoNowProps> = ({
         </div>
       )}
 
-      {/* Alternative Ranked Recommendations */}
+      {/* Alternative Ranked Recommendations (grouped with the Suggested Task) */}
       {alternativeMatches.length > 0 && (
         <div className="bg-[#F2EFE9] border-2 border-[#2D3142] p-3.5 sm:p-4 pixel-shadow rounded-xs space-y-2">
           <div className="flex items-center justify-between border-b-2 border-[#2D3142] pb-2">
@@ -758,6 +886,19 @@ export const WhatShouldIDoNow: React.FC<WhatShouldIDoNowProps> = ({
             </div>
           )}
         </div>
+      )}
+
+      {/* Deadlines Radar (Exams / Lab Evals / Quizzes vs Completing Work Deadlines) */}
+      {onAddMilestone && onToggleMilestone && onDeleteMilestone && (
+        <DeadlinesBoard
+          tasks={tasks}
+          milestones={milestones}
+          onAddMilestone={onAddMilestone}
+          onToggleMilestone={onToggleMilestone}
+          onDeleteMilestone={onDeleteMilestone}
+          onStartFocusOnTask={onStartFocusOnTask}
+          soundEnabled={soundEnabled}
+        />
       )}
     </div>
   );

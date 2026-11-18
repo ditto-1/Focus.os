@@ -1,4 +1,4 @@
-import { AuthUser, TaskItem, RoutineItem, PetState, DayActivity } from '../types';
+import { AuthUser, TaskItem, RoutineItem, PetState, DayActivity, MilestoneDeadline } from '../types';
 
 const TOKEN_KEY = 'cozy_pixel_auth_token';
 const USER_KEY = 'cozy_pixel_current_user';
@@ -160,6 +160,22 @@ export const authApi = {
       { username: 'sam', name: 'Sam Rivera', email: 'sam@example.com', studyMajor: 'Design & Engineering' },
     ];
   },
+
+  async checkUsername(
+    username: string
+  ): Promise<{ valid: boolean; available: boolean; error?: string }> {
+    try {
+      const res = await fetch(
+        `/api/auth/check-username?username=${encodeURIComponent(username.trim())}`
+      );
+      if (!res.ok) {
+        return { valid: true, available: true };
+      }
+      return await res.json();
+    } catch {
+      return { valid: true, available: true };
+    }
+  },
 };
 
 export const dataApi = {
@@ -216,6 +232,8 @@ export const dataApi = {
     pet?: PetState;
     activityLog?: DayActivity[];
     scratchpad?: string;
+    archiveRetention?: 'week' | 'month';
+    milestoneDeadlines?: MilestoneDeadline[];
   } | null> {
     try {
       const res = await fetch('/api/user/state', { headers: getAuthHeaders() });
@@ -232,6 +250,8 @@ export const dataApi = {
     pet?: PetState;
     activityLog?: DayActivity[];
     scratchpad?: string;
+    archiveRetention?: 'week' | 'month';
+    milestoneDeadlines?: MilestoneDeadline[];
   }): Promise<boolean> {
     try {
       const res = await fetch('/api/user/state', {
@@ -245,3 +265,123 @@ export const dataApi = {
     }
   },
 };
+
+export interface SpotifyProfile {
+  spotifyUserId: string;
+  displayName: string;
+  product: string;
+  avatarUrl?: string;
+}
+
+export interface SpotifyStatusResponse {
+  configured: boolean;
+  redirectUri: string;
+  connected: boolean;
+  profile: SpotifyProfile | null;
+}
+
+export interface SpotifyPlaylistItem {
+  id: string;
+  name: string;
+  uri: string;
+  externalUrl: string;
+  embedSrc: string;
+  coverUrl?: string;
+  trackCount: number;
+  ownerName: string;
+}
+
+export interface SpotifyNowPlayingResponse {
+  isPlaying: boolean;
+  item: {
+    name: string;
+    artist: string;
+    album: string;
+    coverUrl?: string;
+    externalUrl?: string;
+  } | null;
+}
+
+export const spotifyApi = {
+  async getStatus(): Promise<SpotifyStatusResponse | null> {
+    try {
+      const res = await fetch('/api/spotify/status', { headers: getAuthHeaders() });
+      if (!res.ok) return null;
+      return await res.json();
+    } catch {
+      return null;
+    }
+  },
+
+  async getAuthUrl(): Promise<{ ok: boolean; url?: string; error?: string; redirectUri?: string; configured?: boolean }> {
+    try {
+      const res = await fetch('/api/spotify/auth-url', { headers: getAuthHeaders() });
+      const data = await res.json();
+      if (!res.ok) {
+        return {
+          ok: false,
+          error: data.error || 'Unable to start Spotify connection.',
+          redirectUri: data.redirectUri,
+          configured: data.configured,
+        };
+      }
+      return { ok: true, url: data.url, redirectUri: data.redirectUri };
+    } catch {
+      return { ok: false, error: 'Network error contacting Spotify auth endpoint.' };
+    }
+  },
+
+  async disconnect(): Promise<boolean> {
+    try {
+      const res = await fetch('/api/spotify/disconnect', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  },
+
+  async getPlaylists(): Promise<{ ok: boolean; playlists: SpotifyPlaylistItem[]; error?: string }> {
+    try {
+      const res = await fetch('/api/spotify/playlists', { headers: getAuthHeaders() });
+      const data = await res.json();
+      if (!res.ok) {
+        return { ok: false, playlists: [], error: data.error || 'Could not load Spotify playlists.' };
+      }
+      return { ok: true, playlists: Array.isArray(data.playlists) ? data.playlists : [] };
+    } catch {
+      return { ok: false, playlists: [], error: 'Network error loading Spotify playlists.' };
+    }
+  },
+
+  async getNowPlaying(): Promise<SpotifyNowPlayingResponse> {
+    try {
+      const res = await fetch('/api/spotify/now-playing', { headers: getAuthHeaders() });
+      if (!res.ok) return { isPlaying: false, item: null };
+      return await res.json();
+    } catch {
+      return { isPlaying: false, item: null };
+    }
+  },
+
+  async controlPlayback(
+    action: 'play' | 'pause' | 'next' | 'previous',
+    contextUri?: string
+  ): Promise<{ ok: boolean; error?: string }> {
+    try {
+      const res = await fetch(`/api/spotify/player/${action}`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify(contextUri ? { contextUri } : {}),
+      });
+      if (res.ok) return { ok: true };
+      const data = await res.json().catch(() => ({}));
+      return { ok: false, error: data.error || 'Playback command failed.' };
+    } catch {
+      return { ok: false, error: 'Network error sending playback command.' };
+    }
+  },
+};
+

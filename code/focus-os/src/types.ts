@@ -4,7 +4,6 @@ export type ScreenTab =
   | 'planner'
   | 'routines'
   | 'music'
-  | 'sensory'
   | 'cartridge';
 
 export type FocusMode = 'quest' | 'deep' | 'sprint' | 'breathe' | 'rest';
@@ -59,6 +58,22 @@ export interface TaskItem {
   interruptedAt?: number;
   actualMinutesSpent?: number;
   lastInterruptionElapsed?: number;
+  completedAt?: number;
+}
+
+export type ArchiveRetention = 'week' | 'month';
+
+export type MilestoneKind = 'exam' | 'lab_eval' | 'quiz' | 'submission' | 'other';
+
+export interface MilestoneDeadline {
+  id: string;
+  title: string;
+  kind: MilestoneKind;
+  date: string; // YYYY-MM-DD local date
+  time?: string; // optional HH:mm
+  courseOrNote?: string;
+  completed?: boolean;
+  createdAt: number;
 }
 
 export type ScheduleChangeEventType =
@@ -177,6 +192,11 @@ export interface MusicStation {
   service: 'spotify' | 'applemusic' | 'retro_lofi';
   type: 'embed' | 'stream';
   embedSrc: string;
+  externalUrl?: string;
+  spotifyUri?: string;
+  coverUrl?: string;
+  entityType?: string;
+  isCustom?: boolean;
   curator: string;
   tag: string;
 }
@@ -199,4 +219,22 @@ export interface AuthUser {
   dailyGoalMinutes?: number;
   createdAt: number;
 }
+
+export interface MusicDeckControlHandle {
+  togglePlay: () => void;
+  selectStation: (stationId: string) => void;
+  stepStation: (direction: -1 | 1) => void;
+  toggleShowVinyl?: () => void;
+}
+
+export interface MusicDeckSnapshot {
+  activeStation: MusicStation;
+  stations: MusicStation[];
+  isPlaying: boolean;
+  coverUrl?: string;
+  showVinyl?: boolean;
+}
+
+
+
 

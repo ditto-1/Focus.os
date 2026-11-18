@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   Play,
   Pause,
@@ -26,6 +26,7 @@ import {
   X,
   FastForward,
   CheckCircle2,
+  Lock,
 } from 'lucide-react';
 import {
   FocusMode,
@@ -36,6 +37,8 @@ import {
   QuestPhase,
   FocusQuestConfig,
   Subtask,
+  MusicDeckControlHandle,
+  MusicDeckSnapshot,
 } from '../types';
 import {
   playMechanicalClick,
@@ -44,7 +47,9 @@ import {
   playQuestComplete,
 } from '../utils/audio';
 import { getCurrentPetStage } from '../data/petEvolutions';
+import { CURATED_MUSIC_STATIONS } from '../data/initialData';
 import { generateAdaptivePhases, calculateQuestDifficulty, buildQuestFromTask } from '../utils/questPlanner';
+import { PixelStudyRoom } from './PixelStudyRoom';
 
 interface FocusScreenProps {
   soundEnabled: boolean;
@@ -67,6 +72,10 @@ interface FocusScreenProps {
   onToggleRetroLofi: (active: boolean) => void;
   onOpenMusicTab: () => void;
   onInterruptTask?: (taskId: string, elapsedMinutes?: number, remainingMinutes?: number) => void;
+  onRecordPartialFocus?: (minutes: number) => void;
+  onZenModeChange?: (isZen: boolean) => void;
+  musicDeck?: MusicDeckSnapshot | null;
+  musicControlRef?: React.MutableRefObject<MusicDeckControlHandle | null>;
 }
 
 const CLASSIC_MODES: Record<Exclude<FocusMode, 'quest'>, { label: string; minutes: number; desc: string; icon: React.ReactNode }> = {
@@ -107,6 +116,42 @@ const DEFAULT_QUEST_CONFIG: FocusQuestConfig = {
   petHappinessReward: 10,
 };
 
+interface QuestCheckpoint {
+  questConfig: FocusQuestConfig;
+  phaseIndex: number;
+  phaseSecondsLeft: number;
+  totalQuestSecondsElapsed: number;
+  focusSecondsElapsed: number;
+  loggedFocusMinutes: number;
+  savedAt: number;
+}
+
+const CHECKPOINT_STORAGE_KEY = 'cozy_pixel_quest_checkpoints_v1';
+
+function loadStoredCheckpoints(): {
+  free: QuestCheckpoint | null;
+  byTask: Record<string, QuestCheckpoint>;
+} {
+  try {
+    const raw = localStorage.getItem(CHECKPOINT_STORAGE_KEY);
+    if (!raw) return { free: null, byTask: {} };
+    const parsed = JSON.parse(raw);
+    return {
+      free: parsed?.free || null,
+      byTask: parsed?.byTask || {},
+    };
+  } catch {
+    return { free: null, byTask: {} };
+  }
+}
+
+function formatMMSS(totalSec: number): string {
+  const safe = Math.max(0, Math.floor(totalSec));
+  const m = Math.floor(safe / 60);
+  const s = safe % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
 export const FocusScreen: React.FC<FocusScreenProps> = ({
   soundEnabled,
   onSessionComplete,
@@ -128,19 +173,43 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
   onToggleRetroLofi,
   onOpenMusicTab,
   onInterruptTask,
+  onRecordPartialFocus,
+  onZenModeChange,
+  musicDeck,
+  musicControlRef,
 }) => {
   // Mode: 'quest' is primary default!
   const [activeMode, setActiveMode] = useState<FocusMode>('quest');
   const [classicPreset, setClassicPreset] = useState<Exclude<FocusMode, 'quest'>>('deep');
 
-  // Distraction-Free full HUD toggle during session
+  // Distraction-Free Zen Mode toggle during active quest
   const [isDistractionFree, setIsDistractionFree] = useState<boolean>(false);
+
+  const setZenMode = (next: boolean) => {
+    setIsDistractionFree(next);
+    if (next) {
+      setZenTimerMode(true);
+    }
+    onZenModeChange?.(next);
+  };
+
+  // Saved checkpoints so interrupting lets you resume from the exact second & phase
+  const initialCheckpoints = useMemo(() => loadStoredCheckpoints(), []);
+  const [freeCheckpoint, setFreeCheckpoint] = useState<QuestCheckpoint | null>(initialCheckpoints.free);
+  const [taskCheckpoints, setTaskCheckpoints] = useState<Record<string, QuestCheckpoint>>(
+    initialCheckpoints.byTask
+  );
 
   // Quest State
   const [questConfig, setQuestConfig] = useState<FocusQuestConfig>(() => {
-    if (activeTask && !activeTask.completed) return buildQuestFromTask(activeTask);
-    const firstActive = tasks.find((t) => !t.completed);
-    if (firstActive) return buildQuestFromTask(firstActive);
+    if (activeTask && !activeTask.completed) {
+      const cp = initialCheckpoints.byTask[activeTask.id];
+      if (cp && (!activeTask.interruptedAt || activeTask.interruptedAt <= cp.savedAt + 1500)) {
+        return cp.questConfig;
+      }
+      return buildQuestFromTask(activeTask);
+    }
+    if (initialCheckpoints.free) return initialCheckpoints.free.questConfig;
     return DEFAULT_QUEST_CONFIG;
   });
 
@@ -154,6 +223,18 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
     (currentPhase?.minutes || 25) * 60
   );
   const [totalQuestSecondsElapsed, setTotalQuestSecondsElapsed] = useState<number>(0);
+  const [focusSecondsElapsed, setFocusSecondsElapsed] = useState<number>(0);
+  const [loggedFocusMinutes, setLoggedFocusMinutes] = useState<number>(0);
+
+  // Recent interruption banner state (allows easy resume or switching tasks after interrupting)
+  const [interruptNotice, setInterruptNotice] = useState<{
+    taskId?: string;
+    taskTitle: string;
+    elapsedMinutes: number;
+    remainingSeconds: number;
+    remainingMinutes?: number;
+    timestamp: number;
+  } | null>(null);
 
   // Completed Victory Modal state
   const [showVictoryModal, setShowVictoryModal] = useState<boolean>(false);
@@ -173,33 +254,173 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
   // Classic mode timer values
   const [classicTimeLeft, setClassicTimeLeft] = useState<number>(25 * 60);
   const [classicTotalSeconds, setClassicTotalSeconds] = useState<number>(25 * 60);
+  const [classicLoggedMinutes, setClassicLoggedMinutes] = useState<number>(0);
 
   // Breathing pacer values
   const [breathPhase, setBreathPhase] = useState<'Inhale' | 'Hold' | 'Exhale' | 'Rest'>('Inhale');
   const [breathSeconds, setBreathSeconds] = useState(4);
 
   const timerRef = useRef<NodeJS.Timeout | null>(null);
+  const prevActiveTaskIdRef = useRef<string | null>(activeTask?.id ?? null);
 
-  // Keep quest config synced when activeTask changes and no quest is currently running
+  // Persist checkpoints across refreshes
   useEffect(() => {
-    if (!isQuestActive) {
+    try {
+      localStorage.setItem(
+        CHECKPOINT_STORAGE_KEY,
+        JSON.stringify({ free: freeCheckpoint, byTask: taskCheckpoints })
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, [freeCheckpoint, taskCheckpoints]);
+
+  // Clean out checkpoints for tasks that were deleted or completed
+  useEffect(() => {
+    setTaskCheckpoints((prev) => {
+      const activeIds = new Set(tasks.filter((t) => !t.completed).map((t) => t.id));
+      let changed = false;
+      const next: Record<string, QuestCheckpoint> = {};
+      for (const [id, cp] of Object.entries(prev)) {
+        if (activeIds.has(id)) {
+          next[id] = cp;
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [tasks]);
+
+  // Resolve valid checkpoint for the currently selected task (or free sprint)
+  const activeCheckpoint = useMemo<QuestCheckpoint | null>(() => {
+    if (activeTask && !activeTask.completed) {
+      const cp = taskCheckpoints[activeTask.id];
+      if (!cp) return null;
+      // If task was manually overridden in Guide after this checkpoint was saved, use fresh schedule
+      if (activeTask.interruptedAt && activeTask.interruptedAt > cp.savedAt + 1500) {
+        return null;
+      }
+      return cp;
+    }
+    return freeCheckpoint;
+  }, [activeTask, taskCheckpoints, freeCheckpoint]);
+
+  // Keep quest config synced cleanly when activeTask changes or updates
+  useEffect(() => {
+    const nextTaskId = activeTask && !activeTask.completed ? activeTask.id : null;
+    const taskSwitched = prevActiveTaskIdRef.current !== nextTaskId;
+
+    if (taskSwitched) {
+      prevActiveTaskIdRef.current = nextTaskId;
+
+      if (isQuestActive) {
+        setIsTimerRunning(false);
+        setIsQuestActive(false);
+        setShowAbortConfirm(false);
+        setZenMode(false);
+      }
+      setInterruptNotice(null);
+
       if (activeTask && !activeTask.completed) {
-        setQuestConfig(buildQuestFromTask(activeTask));
-        const firstPhase = generateAdaptivePhases(activeTask.estimatedMinutes || 45)[0];
-        setPhaseSecondsLeft((firstPhase?.minutes || 25) * 60);
-        setCurrentPhaseIndex(0);
-        setTotalQuestSecondsElapsed(0);
+        const cp = taskCheckpoints[activeTask.id];
+        const isValidCp = cp && (!activeTask.interruptedAt || activeTask.interruptedAt <= cp.savedAt + 1500);
+        if (isValidCp) {
+          const built = buildQuestFromTask(activeTask);
+          setQuestConfig({
+            ...cp.questConfig,
+            title: built.title,
+            goalDescription: built.goalDescription,
+            difficulty: built.difficulty,
+          });
+          setCurrentPhaseIndex(cp.phaseIndex);
+          setPhaseSecondsLeft(cp.phaseSecondsLeft);
+          setTotalQuestSecondsElapsed(cp.totalQuestSecondsElapsed);
+          setFocusSecondsElapsed(cp.focusSecondsElapsed);
+          setLoggedFocusMinutes(cp.loggedFocusMinutes);
+        } else {
+          const built = buildQuestFromTask(activeTask);
+          setQuestConfig(built);
+          setPhaseSecondsLeft((built.phases[0]?.minutes || 25) * 60);
+          setCurrentPhaseIndex(0);
+          setTotalQuestSecondsElapsed(0);
+          setFocusSecondsElapsed(0);
+          setLoggedFocusMinutes(0);
+        }
+      } else if (freeCheckpoint) {
+        setQuestConfig(freeCheckpoint.questConfig);
+        setCurrentPhaseIndex(freeCheckpoint.phaseIndex);
+        setPhaseSecondsLeft(freeCheckpoint.phaseSecondsLeft);
+        setTotalQuestSecondsElapsed(freeCheckpoint.totalQuestSecondsElapsed);
+        setFocusSecondsElapsed(freeCheckpoint.focusSecondsElapsed);
+        setLoggedFocusMinutes(freeCheckpoint.loggedFocusMinutes);
       } else {
-        // Active task is completed or null:
-        // Do NOT keep any finished task in the quest! Once it's finished, IT'S DONE!
         setQuestConfig(DEFAULT_QUEST_CONFIG);
         const firstPhase = DEFAULT_QUEST_CONFIG.phases[0];
         setPhaseSecondsLeft(firstPhase ? firstPhase.minutes * 60 : 25 * 60);
         setCurrentPhaseIndex(0);
         setTotalQuestSecondsElapsed(0);
+        setFocusSecondsElapsed(0);
+        setLoggedFocusMinutes(0);
       }
+      return;
     }
-  }, [activeTask, isQuestActive]);
+
+    if (!isQuestActive) {
+      if (activeCheckpoint) {
+        if (activeTask && !activeTask.completed) {
+          const built = buildQuestFromTask(activeTask);
+          setQuestConfig({
+            ...activeCheckpoint.questConfig,
+            title: built.title,
+            goalDescription: built.goalDescription,
+            difficulty: built.difficulty,
+          });
+        } else {
+          setQuestConfig(activeCheckpoint.questConfig);
+        }
+        setCurrentPhaseIndex(activeCheckpoint.phaseIndex);
+        setPhaseSecondsLeft(activeCheckpoint.phaseSecondsLeft);
+        setTotalQuestSecondsElapsed(activeCheckpoint.totalQuestSecondsElapsed);
+        setFocusSecondsElapsed(activeCheckpoint.focusSecondsElapsed);
+        setLoggedFocusMinutes(activeCheckpoint.loggedFocusMinutes);
+      } else if (activeTask && !activeTask.completed) {
+        const built = buildQuestFromTask(activeTask);
+        setQuestConfig(built);
+        setPhaseSecondsLeft((built.phases[0]?.minutes || 25) * 60);
+        setCurrentPhaseIndex(0);
+        setTotalQuestSecondsElapsed(0);
+        setFocusSecondsElapsed(0);
+        setLoggedFocusMinutes(0);
+      } else {
+        setQuestConfig(DEFAULT_QUEST_CONFIG);
+        const firstPhase = DEFAULT_QUEST_CONFIG.phases[0];
+        setPhaseSecondsLeft(firstPhase ? firstPhase.minutes * 60 : 25 * 60);
+        setCurrentPhaseIndex(0);
+        setTotalQuestSecondsElapsed(0);
+        setFocusSecondsElapsed(0);
+        setLoggedFocusMinutes(0);
+      }
+    } else if (activeTask && !activeTask.completed) {
+      // Same task during an active quest: keep metadata synced without resetting countdown
+      const built = buildQuestFromTask(activeTask);
+      setQuestConfig((prev) => {
+        if (
+          prev.title === built.title &&
+          prev.goalDescription === built.goalDescription &&
+          prev.difficulty === built.difficulty
+        ) {
+          return prev;
+        }
+        return {
+          ...prev,
+          title: built.title,
+          goalDescription: built.goalDescription,
+          difficulty: built.difficulty,
+        };
+      });
+    }
+  }, [activeTask, isQuestActive, activeCheckpoint, taskCheckpoints, freeCheckpoint, setIsTimerRunning]);
 
   // Compute total quest seconds
   const totalQuestSeconds = questConfig.phases.reduce((sum, p) => sum + p.minutes * 60, 0);
@@ -265,16 +486,70 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
     return 'Final stretch of the quest! Finish strong!';
   };
 
-  // Launch Focus Quest
+  // Launch or Resume Focus Quest from saved checkpoint
   const handleLaunchQuest = () => {
     playMechanicalClick(soundEnabled);
     playChiptuneBeep(659.25, soundEnabled);
+    setInterruptNotice(null);
+    setShowAbortConfirm(false);
+
+    if (activeCheckpoint) {
+      setQuestConfig((prev) => ({
+        ...activeCheckpoint.questConfig,
+        title: prev.title || activeCheckpoint.questConfig.title,
+        goalDescription: prev.goalDescription || activeCheckpoint.questConfig.goalDescription,
+      }));
+      setCurrentPhaseIndex(activeCheckpoint.phaseIndex);
+      setPhaseSecondsLeft(activeCheckpoint.phaseSecondsLeft);
+      setTotalQuestSecondsElapsed(activeCheckpoint.totalQuestSecondsElapsed);
+      setFocusSecondsElapsed(activeCheckpoint.focusSecondsElapsed);
+      setLoggedFocusMinutes(activeCheckpoint.loggedFocusMinutes);
+
+      if (activeTask && !activeTask.completed) {
+        setTaskCheckpoints((prev) => {
+          const copy = { ...prev };
+          delete copy[activeTask.id];
+          return copy;
+        });
+      } else {
+        setFreeCheckpoint(null);
+      }
+    } else {
+      setCurrentPhaseIndex(0);
+      const firstPhase = questConfig.phases[0];
+      setPhaseSecondsLeft(firstPhase ? firstPhase.minutes * 60 : 25 * 60);
+      setTotalQuestSecondsElapsed(0);
+      setFocusSecondsElapsed(0);
+      setLoggedFocusMinutes(0);
+    }
+
     setIsQuestActive(true);
-    setCurrentPhaseIndex(0);
-    const firstPhase = questConfig.phases[0];
-    setPhaseSecondsLeft(firstPhase ? firstPhase.minutes * 60 : 25 * 60);
-    setTotalQuestSecondsElapsed(0);
     setIsTimerRunning(true);
+  };
+
+  // Discard saved checkpoint to intentionally start over from Phase 1
+  const handleResetCheckpoint = () => {
+    playMechanicalClick(soundEnabled);
+    setInterruptNotice(null);
+    if (activeTask && !activeTask.completed) {
+      setTaskCheckpoints((prev) => {
+        const copy = { ...prev };
+        delete copy[activeTask.id];
+        return copy;
+      });
+      const built = buildQuestFromTask(activeTask);
+      setQuestConfig(built);
+      setPhaseSecondsLeft((built.phases[0]?.minutes || 25) * 60);
+    } else {
+      setFreeCheckpoint(null);
+      setQuestConfig(DEFAULT_QUEST_CONFIG);
+      const firstPhase = DEFAULT_QUEST_CONFIG.phases[0];
+      setPhaseSecondsLeft(firstPhase ? firstPhase.minutes * 60 : 25 * 60);
+    }
+    setCurrentPhaseIndex(0);
+    setTotalQuestSecondsElapsed(0);
+    setFocusSecondsElapsed(0);
+    setLoggedFocusMinutes(0);
   };
 
   // Toggle Quest Timer (Play / Pause)
@@ -282,6 +557,9 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
     playMechanicalClick(soundEnabled);
     if (!isTimerRunning) {
       playChiptuneBeep(659.25, soundEnabled);
+      if (activeMode !== 'quest') {
+        setInterruptNotice(null);
+      }
     }
     setIsTimerRunning(!isTimerRunning);
   };
@@ -306,9 +584,17 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
   const finishQuestSession = () => {
     setIsTimerRunning(false);
     setIsQuestActive(false);
+    setShowAbortConfirm(false);
+    setInterruptNotice(null);
+    setZenMode(false);
     playVictoryFanfare(soundEnabled);
 
-    const totalMinutes = Math.max(1, Math.round(totalQuestSecondsElapsed / 60)) || questConfig.estimatedMinutes;
+    const measuredMins =
+      focusSecondsElapsed > 0
+        ? Math.max(1, Math.round(focusSecondsElapsed / 60))
+        : Math.max(1, Math.round(totalQuestSecondsElapsed / 60));
+    const totalMinutes = measuredMins || questConfig.estimatedMinutes;
+    const unloggedMinutes = Math.max(0, totalMinutes - loggedFocusMinutes);
     const taskSubtasks = activeTask?.subtasks || [];
     const doneSubtasks = taskSubtasks.filter((s) => s.completed).length;
 
@@ -320,12 +606,26 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
     });
 
     const finishedTaskId = activeTask?.id;
+    if (finishedTaskId) {
+      setTaskCheckpoints((prev) => {
+        const copy = { ...prev };
+        delete copy[finishedTaskId];
+        return copy;
+      });
+    } else {
+      setFreeCheckpoint(null);
+    }
+
     // Clear active focus task immediately - once a task is finished, IT'S DONE!
     onClearActiveTask();
     setQuestConfig(DEFAULT_QUEST_CONFIG);
+    setCurrentPhaseIndex(0);
+    setTotalQuestSecondsElapsed(0);
+    setFocusSecondsElapsed(0);
+    setLoggedFocusMinutes(0);
 
-    // Award +50 XP, +10 Happiness (+2 treats), and Maintain Streak in App state
-    onQuestComplete(questConfig, totalMinutes, finishedTaskId);
+    // Award +50 XP, +10 Happiness (+2 treats), and Maintain Streak (without double-counting prior interrupt mins)
+    onQuestComplete(questConfig, unloggedMinutes, finishedTaskId);
     setShowVictoryModal(true);
   };
 
@@ -340,36 +640,118 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
     setShowAbortConfirm(false);
     setIsTimerRunning(false);
     setIsQuestActive(false);
+    setZenMode(false);
     setCurrentPhaseIndex(0);
+    setInterruptNotice(null);
+    if (activeTask?.id) {
+      setTaskCheckpoints((prev) => {
+        const copy = { ...prev };
+        delete copy[activeTask.id];
+        return copy;
+      });
+    } else {
+      setFreeCheckpoint(null);
+    }
     onClearActiveTask();
     setQuestConfig(DEFAULT_QUEST_CONFIG);
     const firstPhase = DEFAULT_QUEST_CONFIG.phases[0];
     setPhaseSecondsLeft(firstPhase ? firstPhase.minutes * 60 : 25 * 60);
     setTotalQuestSecondsElapsed(0);
+    setFocusSecondsElapsed(0);
+    setLoggedFocusMinutes(0);
   };
 
-  // Interrupt Quest & preserve remaining work for adaptive rescheduling
+  // Interrupt Quest -> saves exact checkpoint so starting again resumes right where you left off
   const handleInterruptQuest = () => {
     playMechanicalClick(soundEnabled);
     setShowAbortConfirm(false);
     setIsTimerRunning(false);
     setIsQuestActive(false);
+    setZenMode(false);
 
-    const elapsedMins = Math.max(1, Math.round(totalQuestSecondsElapsed / 60));
-    const estimatedMins = activeTask?.estimatedMinutes || questConfig.estimatedMinutes || 25;
-    const currentRemaining = activeTask?.remainingMinutes ?? estimatedMins;
-    const newRemainingMins = Math.max(1, currentRemaining - elapsedMins);
+    const totalRoundedMins = focusSecondsElapsed >= 30 ? Math.round(focusSecondsElapsed / 60) : 0;
+    const deltaMins = Math.max(0, totalRoundedMins - loggedFocusMinutes);
+    const updatedLoggedMins = loggedFocusMinutes + deltaMins;
+    const savedPhaseSeconds = Math.max(1, phaseSecondsLeft);
+
+    const checkpoint: QuestCheckpoint = {
+      questConfig,
+      phaseIndex: currentPhaseIndex,
+      phaseSecondsLeft: savedPhaseSeconds,
+      totalQuestSecondsElapsed,
+      focusSecondsElapsed,
+      loggedFocusMinutes: updatedLoggedMins,
+      savedAt: Date.now(),
+    };
+
+    setLoggedFocusMinutes(updatedLoggedMins);
 
     if (activeTask && onInterruptTask) {
-      onInterruptTask(activeTask.id, elapsedMins, newRemainingMins);
-      onClearActiveTask();
-    }
+      const estimatedMins = activeTask.estimatedMinutes || questConfig.estimatedMinutes || 25;
+      const currentRemaining = activeTask.remainingMinutes ?? estimatedMins;
+      const newRemainingMins = Math.max(1, currentRemaining - deltaMins);
 
-    setQuestConfig(DEFAULT_QUEST_CONFIG);
-    setCurrentPhaseIndex(0);
-    const firstPhase = DEFAULT_QUEST_CONFIG.phases[0];
-    setPhaseSecondsLeft(firstPhase ? firstPhase.minutes * 60 : 25 * 60);
-    setTotalQuestSecondsElapsed(0);
+      setTaskCheckpoints((prev) => ({ ...prev, [activeTask.id]: checkpoint }));
+      onInterruptTask(activeTask.id, deltaMins, newRemainingMins);
+
+      setInterruptNotice({
+        taskId: activeTask.id,
+        taskTitle: activeTask.title,
+        elapsedMinutes: deltaMins,
+        remainingSeconds: savedPhaseSeconds,
+        remainingMinutes: newRemainingMins,
+        timestamp: Date.now(),
+      });
+    } else {
+      setFreeCheckpoint(checkpoint);
+      if (deltaMins > 0) {
+        onRecordPartialFocus?.(deltaMins);
+      }
+      setInterruptNotice({
+        taskTitle: questConfig.title,
+        elapsedMinutes: deltaMins,
+        remainingSeconds: savedPhaseSeconds,
+        timestamp: Date.now(),
+      });
+    }
+  };
+
+  // Interrupt Classic Sprint -> keeps remaining MM:SS so clicking Resume continues where you left off
+  const handleInterruptClassic = () => {
+    playMechanicalClick(soundEnabled);
+    setIsTimerRunning(false);
+
+    const elapsedSecs = Math.max(0, classicTotalSeconds - classicTimeLeft);
+    const totalRoundedMins = elapsedSecs >= 30 ? Math.round(elapsedSecs / 60) : 0;
+    const deltaMins = Math.max(0, totalRoundedMins - classicLoggedMinutes);
+    const updatedLoggedMins = classicLoggedMinutes + deltaMins;
+
+    setClassicLoggedMinutes(updatedLoggedMins);
+
+    if (activeTask && onInterruptTask) {
+      const estimatedMins = activeTask.estimatedMinutes || CLASSIC_MODES[classicPreset].minutes;
+      const currentRemaining = activeTask.remainingMinutes ?? estimatedMins;
+      const newRemainingMins = Math.max(1, currentRemaining - deltaMins);
+      onInterruptTask(activeTask.id, deltaMins, newRemainingMins);
+      setInterruptNotice({
+        taskId: activeTask.id,
+        taskTitle: activeTask.title,
+        elapsedMinutes: deltaMins,
+        remainingSeconds: classicTimeLeft,
+        remainingMinutes: newRemainingMins,
+        timestamp: Date.now(),
+      });
+    } else {
+      if (deltaMins > 0) {
+        onRecordPartialFocus?.(deltaMins);
+      }
+      setInterruptNotice({
+        taskTitle: CLASSIC_MODES[classicPreset].label,
+        elapsedMinutes: deltaMins,
+        remainingSeconds: classicTimeLeft,
+        timestamp: Date.now(),
+      });
+    }
   };
 
   // Add 5 Min to current phase
@@ -384,7 +766,7 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
     }
   };
 
-  // Main countdown timer interval
+  // Main countdown timer interval (pure state ticks only)
   useEffect(() => {
     if (!isTimerRunning) {
       if (timerRef.current) clearInterval(timerRef.current);
@@ -394,50 +776,53 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
     timerRef.current = setInterval(() => {
       if (activeMode === 'quest' && isQuestActive) {
         setTotalQuestSecondsElapsed((prev) => prev + 1);
-        setPhaseSecondsLeft((prev) => {
-          if (prev <= 1) {
-            // Phase ended!
-            const nextIdx = currentPhaseIndex + 1;
-            if (nextIdx < questConfig.phases.length) {
-              playChiptuneBeep(880, soundEnabled);
-              setCurrentPhaseIndex(nextIdx);
-              return questConfig.phases[nextIdx].minutes * 60;
-            } else {
-              clearInterval(timerRef.current!);
-              finishQuestSession();
-              return 0;
-            }
-          }
-          return prev - 1;
-        });
+        if (currentPhase?.type === 'focus') {
+          setFocusSecondsElapsed((prev) => prev + 1);
+        }
+        setPhaseSecondsLeft((prev) => Math.max(0, prev - 1));
       } else if (activeMode !== 'quest') {
-        // Classic Timer
-        setClassicTimeLeft((prev) => {
-          if (prev <= 1) {
-            clearInterval(timerRef.current!);
-            setIsTimerRunning(false);
-            playVictoryFanfare(soundEnabled);
-            const sessionMins = CLASSIC_MODES[classicPreset].minutes;
-            onSessionComplete(sessionMins);
-            return 0;
-          }
-          return prev - 1;
-        });
+        setClassicTimeLeft((prev) => Math.max(0, prev - 1));
       }
     }, 1000);
 
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
     };
-  }, [
-    isTimerRunning,
-    activeMode,
-    isQuestActive,
-    currentPhaseIndex,
-    questConfig,
-    classicPreset,
-    soundEnabled,
-  ]);
+  }, [isTimerRunning, activeMode, isQuestActive, currentPhase?.type]);
+
+  // Handle quest phase completion cleanly outside setInterval
+  useEffect(() => {
+    if (!isTimerRunning || activeMode !== 'quest' || !isQuestActive) return;
+    if (phaseSecondsLeft > 0) return;
+
+    const nextIdx = currentPhaseIndex + 1;
+    if (nextIdx < questConfig.phases.length) {
+      playChiptuneBeep(880, soundEnabled);
+      setCurrentPhaseIndex(nextIdx);
+      setPhaseSecondsLeft(questConfig.phases[nextIdx].minutes * 60);
+    } else {
+      finishQuestSession();
+    }
+  }, [phaseSecondsLeft, isTimerRunning, activeMode, isQuestActive, currentPhaseIndex, questConfig.phases, soundEnabled]);
+
+  // Handle classic sprint completion cleanly outside setInterval
+  useEffect(() => {
+    if (!isTimerRunning || activeMode === 'quest') return;
+    if (classicTimeLeft > 0) return;
+
+    setIsTimerRunning(false);
+    playVictoryFanfare(soundEnabled);
+    const sessionMins = CLASSIC_MODES[classicPreset].minutes;
+    const unloggedMins = Math.max(0, sessionMins - classicLoggedMinutes);
+    if (unloggedMins > 0) {
+      onSessionComplete(unloggedMins);
+    } else {
+      onSessionComplete(0);
+    }
+    setClassicLoggedMinutes(0);
+    setClassicTimeLeft(sessionMins * 60);
+    setClassicTotalSeconds(sessionMins * 60);
+  }, [classicTimeLeft, isTimerRunning, activeMode, classicPreset, classicLoggedMinutes, soundEnabled]);
 
   // Breathing pacer cycle
   useEffect(() => {
@@ -507,10 +892,7 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
               id="mode-tab-classic-btn"
               onClick={() => {
                 playMechanicalClick(soundEnabled);
-                setActiveMode('deep');
-                setClassicPreset('deep');
-                setClassicTimeLeft(25 * 60);
-                setClassicTotalSeconds(25 * 60);
+                setActiveMode(classicPreset);
               }}
               className={`pixel-btn px-2.5 sm:px-3 py-1.5 font-mono text-[11px] sm:text-xs font-bold border-2 border-[#2D3142] flex items-center justify-center gap-1.5 transition-all rounded-xs ${
                 activeMode !== 'quest'
@@ -526,6 +908,57 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
             {activeMode === 'quest'
               ? 'Adaptive Session • 25m Focus → 5m Break → 20m Focus'
               : 'Traditional Pomodoro / Box Breathing'}
+          </div>
+        </div>
+      )}
+
+      {/* Interruption Saved Confirmation & Quick Resume Banner */}
+      {!isQuestActive && interruptNotice && (
+        <div
+          id="interrupt-saved-banner"
+          className="bg-[#FFF7ED] border-2 border-[#2D3142] p-3 pixel-shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+        >
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <div className="flex items-center gap-1.5 font-mono text-xs font-bold text-[#8E4E14]">
+              <span>⏸ SPRINT PAUSED / INTERRUPTED</span>
+              {interruptNotice.elapsedMinutes > 0 && (
+                <span className="px-1.5 py-0.2 bg-[#7FB685] text-[#2D3142] border border-[#2D3142] rounded-2xs text-[10px]">
+                  +{interruptNotice.elapsedMinutes}m logged
+                </span>
+              )}
+            </div>
+            <p className="font-sans text-xs text-[#2D3142]/85 truncate">
+              &quot;{interruptNotice.taskTitle}&quot; paused at{' '}
+              <span className="font-mono font-bold">{formatMMSS(interruptNotice.remainingSeconds)}</span> left
+              {interruptNotice.remainingMinutes !== undefined
+                ? ` · saved in Tasks & Guide (~${interruptNotice.remainingMinutes}m remaining).`
+                : ' · ready to resume right where you left off.'}
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              id="interrupt-quick-resume-btn"
+              onClick={() => {
+                if (activeMode === 'quest') {
+                  handleLaunchQuest();
+                } else {
+                  handleToggleTimer();
+                }
+              }}
+              className="pixel-btn min-h-[36px] px-3 py-1 bg-[#7FB685] hover:bg-[#A3CFAB] border-2 border-[#2D3142] font-mono text-xs font-bold text-[#2D3142] rounded-xs"
+            >
+              ▶ Resume ({formatMMSS(interruptNotice.remainingSeconds)})
+            </button>
+            <button
+              type="button"
+              onClick={() => setInterruptNotice(null)}
+              aria-label="Dismiss interrupt notification"
+              className="pixel-btn min-h-[36px] min-w-[36px] p-1.5 bg-[#FAF8F5] hover:bg-[#E4DFD5] border border-[#2D3142] text-[#2D3142] rounded-xs flex items-center justify-center"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
           </div>
         </div>
       )}
@@ -591,7 +1024,6 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
                   if (selected) {
                     playMechanicalClick(soundEnabled);
                     onSelectActiveTask(selected);
-                    setQuestConfig(buildQuestFromTask(selected));
                   }
                 }}
                 className="w-full flex-1 max-w-full sm:max-w-sm px-2 py-1.5 bg-[#FAF8F5] border border-[#2D3142] font-mono text-xs text-[#2D3142] focus:outline-none rounded-xs truncate"
@@ -605,7 +1037,7 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
                       .filter((t) => !t.completed)
                       .map((t) => (
                         <option key={t.id} value={t.id}>
-                          {t.title} (~{t.remainingMinutes ?? t.estimatedMinutes}m)
+                          {t.title} (~{t.remainingMinutes ?? t.estimatedMinutes}m{t.status === 'interrupted' ? ' • Interrupted' : ''})
                         </option>
                       ))}
                   </>
@@ -642,39 +1074,87 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
 
           {/* Adaptive Pacing Flow */}
           <div className="space-y-1.5">
-            <div className="font-mono text-[11px] font-bold text-[#2D3142]/80 flex items-center justify-between">
+            <div className="font-mono text-[11px] font-bold text-[#2D3142]/80 flex items-center justify-between gap-2">
               <span>Pacing Sequence</span>
-              <span className="text-[10px] text-[#2D3142]/60">{questConfig.phases.length} Phases</span>
+              <span className="text-[10px] text-[#2D3142]/60">
+                {activeCheckpoint
+                  ? `Paused at Phase ${activeCheckpoint.phaseIndex + 1}/${questConfig.phases.length} · ${formatMMSS(activeCheckpoint.phaseSecondsLeft)} left`
+                  : `${questConfig.phases.length} Phases`}
+              </span>
             </div>
 
             <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar sm:flex-wrap">
-              {questConfig.phases.map((phase, idx) => (
-                <div key={phase.id || idx} className="flex items-center gap-1.5 shrink-0">
-                  <div
-                    className={`px-3 py-1.5 border border-[#2D3142] font-mono text-xs font-bold flex items-center gap-1.5 rounded-xs ${
-                      phase.type === 'focus'
-                        ? 'bg-[#CADBFB] text-[#2D3142]'
-                        : 'bg-[#F8C390] text-[#2D3142]'
-                    }`}
-                  >
-                    {phase.type === 'focus' ? (
-                      <Brain className="w-3.5 h-3.5" />
-                    ) : (
-                      <Coffee className="w-3.5 h-3.5" />
-                    )}
-                    <span>
-                      {phase.minutes}m {phase.type === 'focus' ? 'Focus' : 'Break'}
-                    </span>
-                  </div>
+              {questConfig.phases.map((phase, idx) => {
+                const isDoneCheckpoint = activeCheckpoint && idx < activeCheckpoint.phaseIndex;
+                const isPausedCheckpoint = activeCheckpoint && idx === activeCheckpoint.phaseIndex;
+                return (
+                  <div key={phase.id || idx} className="flex items-center gap-1.5 shrink-0">
+                    <div
+                      className={`px-3 py-1.5 border border-[#2D3142] font-mono text-xs font-bold flex items-center gap-1.5 rounded-xs ${
+                        isDoneCheckpoint
+                          ? 'bg-[#E4DFD5] text-[#2D3142]/50 line-through'
+                          : isPausedCheckpoint
+                          ? 'bg-[#F8C390] text-[#2D3142] pixel-shadow-sm'
+                          : phase.type === 'focus'
+                          ? 'bg-[#CADBFB] text-[#2D3142]'
+                          : 'bg-[#F8C390] text-[#2D3142]'
+                      }`}
+                    >
+                      {phase.type === 'focus' ? (
+                        <Brain className="w-3.5 h-3.5" />
+                      ) : (
+                        <Coffee className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {isDoneCheckpoint ? '✓ ' : ''}
+                        {isPausedCheckpoint
+                          ? `${formatMMSS(activeCheckpoint.phaseSecondsLeft)} left`
+                          : `${phase.minutes}m ${phase.type === 'focus' ? 'Focus' : 'Break'}`}
+                      </span>
+                    </div>
 
-                  {idx < questConfig.phases.length - 1 && (
-                    <span className="font-mono font-bold text-[#2D3142]/50 text-xs">→</span>
-                  )}
-                </div>
-              ))}
+                    {idx < questConfig.phases.length - 1 && (
+                      <span className="font-mono font-bold text-[#2D3142]/50 text-xs">→</span>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
 
+          {/* Locked Additional Steps Preview before Quest starts */}
+          {activeTask && activeTask.subtasks.length > 0 && (
+            <div className="p-3 bg-[#F2EFE9] border border-[#2D3142] rounded-xs space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-1.5 font-mono text-[11px] font-bold text-[#2D3142]">
+                <span>
+                  Additional Steps ({activeTask.subtasks.filter((s) => s.completed).length}/{activeTask.subtasks.length} done)
+                </span>
+                <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 bg-[#FAF8F5] border border-[#2D3142]/40 text-[#2D3142]/75 rounded-xs">
+                  <Lock className="w-3 h-3 shrink-0" />
+                  <span>Start sprint to unlock</span>
+                </span>
+              </div>
+              <div className="space-y-1 opacity-80">
+                {activeTask.subtasks.map((sub) => (
+                  <div
+                    key={sub.id}
+                    aria-disabled="true"
+                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 bg-[#FAF8F5]/75 border border-[#2D3142]/30 rounded-xs text-xs font-sans select-none"
+                  >
+                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                      <span className={`w-4 h-4 rounded-xs border border-[#2D3142]/50 flex items-center justify-center shrink-0 ${sub.completed ? 'bg-[#7FB685]' : 'bg-[#FAF8F5]'}`}>
+                        {sub.completed ? <Check className="w-3 h-3 stroke-[3]" /> : <Lock className="w-2.5 h-2.5 text-[#2D3142]/45" />}
+                      </span>
+                      <span className={`truncate ${sub.completed ? 'line-through text-[#2D3142]/55' : 'text-[#2D3142]/80'}`}>
+                        {sub.title}
+                      </span>
+                    </div>
+                    <span className="font-mono text-[10px] text-[#2D3142]/60 shrink-0">~{sub.estimatedMinutes}m</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Sound Toggles & Primary Start Button */}
           <div className="pt-2 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
@@ -715,17 +1195,41 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
               </button>
             </div>
 
-            {/* Clear Hero Start Button */}
-            <button
-              type="button"
-              id="launch-focus-quest-btn"
-              onClick={handleLaunchQuest}
-              className="pixel-btn pixel-btn-lg min-h-[48px] w-full sm:w-auto flex items-center justify-center gap-2 px-3 sm:px-6 py-2.5 sm:py-3 bg-[#7FB685] hover:bg-[#A3CFAB] border-2 border-[#2D3142] font-mono text-xs sm:text-sm font-bold text-[#2D3142] pixel-shadow rounded-xs text-center"
-            >
-              <Play className="w-4 h-4 fill-current shrink-0" />
-              <span className="xs:hidden">START SPRINT ({questConfig.phases[0]?.minutes || 25}M)</span>
-              <span className="hidden xs:inline">START FOCUS SPRINT ({questConfig.phases[0]?.minutes || 25}M)</span>
-            </button>
+            {/* Clear Hero Start / Resume Button */}
+            <div className="flex items-center gap-2 w-full sm:w-auto">
+              {activeCheckpoint && (
+                <button
+                  type="button"
+                  id="reset-quest-checkpoint-btn"
+                  onClick={handleResetCheckpoint}
+                  title="Discard paused position and reset sprint to full duration"
+                  className="pixel-btn min-h-[48px] px-3 py-2.5 bg-[#F2EFE9] hover:bg-[#E4DFD5] border-2 border-[#2D3142] font-mono text-xs font-bold text-[#2D3142] rounded-xs flex items-center justify-center gap-1.5 shrink-0"
+                >
+                  <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                  <span>Reset</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                id="launch-focus-quest-btn"
+                onClick={handleLaunchQuest}
+                className="pixel-btn pixel-btn-lg min-h-[48px] flex-1 sm:flex-initial flex items-center justify-center gap-2 px-3 sm:px-6 py-2.5 sm:py-3 bg-[#7FB685] hover:bg-[#A3CFAB] border-2 border-[#2D3142] font-mono text-xs sm:text-sm font-bold text-[#2D3142] pixel-shadow rounded-xs text-center"
+              >
+                <Play className="w-4 h-4 fill-current shrink-0" />
+                {activeCheckpoint ? (
+                  <>
+                    <span className="xs:hidden">RESUME ({formatMMSS(activeCheckpoint.phaseSecondsLeft)})</span>
+                    <span className="hidden xs:inline">RESUME SPRINT ({formatMMSS(activeCheckpoint.phaseSecondsLeft)})</span>
+                  </>
+                ) : (
+                  <>
+                    <span className="xs:hidden">START SPRINT ({questConfig.phases[0]?.minutes || 25}M)</span>
+                    <span className="hidden xs:inline">START FOCUS SPRINT ({questConfig.phases[0]?.minutes || 25}M)</span>
+                  </>
+                )}
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -734,40 +1238,71 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
       {/* 3. ACTIVE FOCUS QUEST: DISTRACTION-FREE IN-SESSION HUD                    */}
       {/* ========================================================================= */}
       {activeMode === 'quest' && isQuestActive && (
-        <div className="bg-[#FAF8F5] border-2 border-[#2D3142] p-4 sm:p-7 pixel-shadow-lg relative space-y-4">
+        <div
+          className={`border-2 border-[#2D3142] pixel-shadow-lg relative space-y-4 transition-colors ${
+            isDistractionFree
+              ? 'bg-[#EBF3EC] p-5 sm:p-8 min-h-[70vh] flex flex-col justify-center'
+              : 'bg-[#FAF8F5] p-4 sm:p-7'
+          }`}
+        >
           {/* Top Status & Controls */}
           <div className="flex items-center justify-between border-b-2 border-[#2D3142]/20 pb-2.5 gap-2">
             <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
               <span
                 className={`font-mono text-[10px] sm:text-xs font-bold px-1.5 sm:px-2 py-0.5 border border-[#2D3142] rounded-xs shrink-0 ${
-                  currentPhase.type === 'focus'
+                  isDistractionFree
+                    ? 'bg-[#CADBFB] text-[#2D3142]'
+                    : currentPhase.type === 'focus'
                     ? 'bg-[#7FB685] text-[#2D3142]'
                     : 'bg-[#F8C390] text-[#2D3142]'
                 }`}
               >
-                {currentPhase.type === 'focus' ? '⚔️ Focus' : '☕ Break'}
+                {isDistractionFree
+                  ? '🌿 Zen Mode'
+                  : currentPhase.type === 'focus'
+                  ? '⚔️ Focus'
+                  : '☕ Break'}
               </span>
               <span className="font-mono text-xs sm:text-sm font-bold text-[#2D3142] truncate">
                 {questConfig.title}
               </span>
-              <span className="hidden xs:inline font-mono text-[10px] sm:text-xs text-[#2D3142]/70 shrink-0">
-                (Phase {currentPhaseIndex + 1}/{questConfig.phases.length})
-              </span>
+              {!isDistractionFree && (
+                <span className="hidden xs:inline font-mono text-[10px] sm:text-xs text-[#2D3142]/70 shrink-0">
+                  (Phase {currentPhaseIndex + 1}/{questConfig.phases.length})
+                </span>
+              )}
             </div>
 
             <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              <button
+                type="button"
+                id="quest-zen-mode-btn"
+                onClick={() => {
+                  playMechanicalClick(soundEnabled);
+                  setZenMode(!isDistractionFree);
+                }}
+                title={isDistractionFree ? 'Exit distraction-free Zen Mode' : 'Enter distraction-free Zen Mode'}
+                className={`pixel-btn min-h-[40px] sm:min-h-0 px-2.5 py-1.5 sm:py-1 font-mono text-[11px] font-bold border border-[#2D3142] rounded-xs flex items-center gap-1 shrink-0 ${
+                  isDistractionFree
+                    ? 'bg-[#7FB685] text-[#2D3142] pixel-shadow-sm'
+                    : 'bg-[#EBF3EC] hover:bg-[#CADBFB] text-[#2D3142]'
+                }`}
+              >
+                <Wind className="w-3.5 h-3.5 sm:w-3 sm:h-3 shrink-0" />
+                <span>{isDistractionFree ? 'Exit Zen' : 'Zen Mode'}</span>
+              </button>
               <div className="font-mono text-[10px] sm:text-xs font-bold text-[#2D3142] flex items-center gap-1 sm:gap-1.5">
                 <span
                   className={`w-2 h-2 rounded-full ${
                     isTimerRunning ? 'bg-[#7FB685] animate-ping' : 'bg-[#F4A261]'
                   }`}
                 />
-                <span className="hidden xs:inline">{isTimerRunning ? 'Active' : 'Paused'}</span>
+                <span className="hidden sm:inline">{isTimerRunning ? 'Active' : 'Paused'}</span>
               </div>
               <button
                 type="button"
                 onClick={handleAbortQuest}
-                className="pixel-btn px-2 sm:px-2.5 py-1 font-mono text-[10px] sm:text-[11px] font-bold text-[#ba1a1a] hover:bg-[#ffdad6]/50 border border-[#ba1a1a]/40 rounded-xs shrink-0"
+                className="pixel-btn min-h-[40px] sm:min-h-0 px-2.5 py-1.5 sm:py-1 font-mono text-[11px] font-bold text-[#ba1a1a] hover:bg-[#ffdad6]/50 border border-[#ba1a1a]/40 rounded-xs shrink-0"
               >
                 End [×]
               </button>
@@ -788,17 +1323,15 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
                 >
                   Keep Focusing
                 </button>
-                {activeTask && (
-                  <button
-                    type="button"
-                    id="interrupt-and-save-btn"
-                    onClick={handleInterruptQuest}
-                    className="pixel-btn min-h-[38px] px-3 py-1.5 bg-[#F8C390] hover:bg-[#F4A261] border-2 border-[#2D3142] font-mono text-xs font-bold text-[#2D3142] rounded-xs text-center"
-                    title="Save elapsed progress and recalculate adaptive schedule"
-                  >
-                    ⏸ Interrupt & Save
-                  </button>
-                )}
+                <button
+                  type="button"
+                  id="interrupt-and-save-btn"
+                  onClick={handleInterruptQuest}
+                  className="pixel-btn min-h-[38px] px-3 py-1.5 bg-[#F8C390] hover:bg-[#F4A261] border-2 border-[#2D3142] font-mono text-xs font-bold text-[#2D3142] rounded-xs text-center"
+                  title="Interrupt sprint, save elapsed progress, and recalculate adaptive schedule"
+                >
+                  ⏸ Interrupt & Save
+                </button>
                 <button
                   type="button"
                   onClick={handleAbortQuestConfirmed}
@@ -810,34 +1343,36 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
             </div>
           )}
 
-          {/* Phase Flow Indicator (compact badges) */}
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
-            {questConfig.phases.map((p, idx) => {
-              const isCurrent = idx === currentPhaseIndex;
-              const isDone = idx < currentPhaseIndex;
-              return (
-                <div key={p.id || idx} className="flex items-center gap-1.5 shrink-0">
-                  <div
-                    className={`px-2.5 py-1 border font-mono text-[10px] sm:text-xs font-bold rounded-xs ${
-                      isCurrent
-                        ? p.type === 'focus'
-                          ? 'bg-[#7FB685] border-[#2D3142] text-[#2D3142] pixel-shadow-sm'
-                          : 'bg-[#F8C390] border-[#2D3142] text-[#2D3142] pixel-shadow-sm'
-                        : isDone
-                        ? 'bg-[#E4DFD5] border-transparent text-[#2D3142]/50 line-through'
-                        : 'bg-[#FAF8F5] border-[#2D3142]/30 text-[#2D3142]/60'
-                    }`}
-                  >
-                    {isDone ? '✓ ' : ''}
-                    {p.minutes}m {p.type === 'focus' ? 'Focus' : 'Break'}
+          {/* Phase Flow Indicator (hidden in calm Zen Mode) */}
+          {!isDistractionFree && (
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+              {questConfig.phases.map((p, idx) => {
+                const isCurrent = idx === currentPhaseIndex;
+                const isDone = idx < currentPhaseIndex;
+                return (
+                  <div key={p.id || idx} className="flex items-center gap-1.5 shrink-0">
+                    <div
+                      className={`px-2.5 py-1 border font-mono text-[10px] sm:text-xs font-bold rounded-xs ${
+                        isCurrent
+                          ? p.type === 'focus'
+                            ? 'bg-[#7FB685] border-[#2D3142] text-[#2D3142] pixel-shadow-sm'
+                            : 'bg-[#F8C390] border-[#2D3142] text-[#2D3142] pixel-shadow-sm'
+                          : isDone
+                          ? 'bg-[#E4DFD5] border-transparent text-[#2D3142]/50 line-through'
+                          : 'bg-[#FAF8F5] border-[#2D3142]/30 text-[#2D3142]/60'
+                      }`}
+                    >
+                      {isDone ? '✓ ' : ''}
+                      {p.minutes}m {p.type === 'focus' ? 'Focus' : 'Break'}
+                    </div>
+                    {idx < questConfig.phases.length - 1 && (
+                      <span className="font-mono text-[#2D3142]/40 text-xs">→</span>
+                    )}
                   </div>
-                  {idx < questConfig.phases.length - 1 && (
-                    <span className="font-mono text-[#2D3142]/40 text-xs">→</span>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+          )}
 
           {/* Hero Timer Display: Ticking Digits OR Soft Anxiety-Free Zen Bar */}
           <div className="py-2 flex flex-col items-center justify-center select-none">
@@ -907,54 +1442,58 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
             </div>
           </div>
 
-          {/* Phase Progress Bar */}
-          <div className="space-y-1">
-            <div className="flex items-center justify-between font-mono text-[11px] sm:text-xs">
-              <span className="font-bold text-[#2D3142]">
-                {currentPhase.type === 'focus' ? 'Focus Sprint Progress' : 'Break Progress'}
-              </span>
-              <span className="font-bold text-[#2D3142]">
-                {Math.round(currentPhaseRatio * 100)}%
-              </span>
-            </div>
+          {/* Phase Progress Bar & Pet Reaction (tucked away in calm Zen Mode) */}
+          {!isDistractionFree && (
+            <>
+              <div className="space-y-1">
+                <div className="flex items-center justify-between font-mono text-[11px] sm:text-xs">
+                  <span className="font-bold text-[#2D3142]">
+                    {currentPhase.type === 'focus' ? 'Focus Sprint Progress' : 'Break Progress'}
+                  </span>
+                  <span className="font-bold text-[#2D3142]">
+                    {Math.round(currentPhaseRatio * 100)}%
+                  </span>
+                </div>
 
-            <div className="w-full bg-[#E4DFD5] border-2 border-[#2D3142] p-0.5 sm:p-1 h-4 sm:h-5 flex gap-0.5 sm:gap-1 pixel-inset">
-              {Array.from({ length: totalBlocks }).map((_, idx) => (
-                <div
-                  key={idx}
-                  className={`flex-1 h-full transition-colors ${
-                    idx < filledBlocks
-                      ? currentPhase.type === 'focus'
-                        ? 'bg-[#7FB685]'
-                        : 'bg-[#F4A261]'
-                      : 'bg-transparent'
-                  }`}
-                />
-              ))}
-            </div>
-          </div>
-
-          {/* Pet Companion Live Reaction Banner */}
-          <div className="p-3 bg-[#F2EFE9] border border-[#2D3142] rounded-xs flex items-center gap-3">
-            <div className="w-10 h-10 sm:w-11 sm:h-11 bg-[#FAF8F5] border border-[#2D3142] rounded-md flex items-center justify-center shrink-0 overflow-hidden p-0.5 [&>svg]:w-full [&>svg]:h-full [&>img]:w-full [&>img]:h-full">
-              {renderPetSprite({
-                isFocusActive: isTimerRunning,
-                mood: isTimerRunning ? 'focusing' : 'happy',
-              })}
-            </div>
-
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5 font-mono text-[10px] sm:text-[11px] font-bold text-[#2D3142]">
-                <span>🐾 {pet.name}:</span>
-                <span className="text-[9px] px-1 bg-[#7FB685] border border-[#2D3142] rounded-xs">
-                  {currentPhase.type === 'focus' ? 'FOCUSED' : 'RELAXED'}
-                </span>
+                <div className="w-full bg-[#E4DFD5] border-2 border-[#2D3142] p-0.5 sm:p-1 h-4 sm:h-5 flex gap-0.5 sm:gap-1 pixel-inset">
+                  {Array.from({ length: totalBlocks }).map((_, idx) => (
+                    <div
+                      key={idx}
+                      className={`flex-1 h-full transition-colors ${
+                        idx < filledBlocks
+                          ? currentPhase.type === 'focus'
+                            ? 'bg-[#7FB685]'
+                            : 'bg-[#F4A261]'
+                          : 'bg-transparent'
+                      }`}
+                    />
+                  ))}
+                </div>
               </div>
-              <p className="font-sans text-xs text-[#2D3142] font-medium mt-0.5 truncate">
-                &quot;{getPetDialogue()}&quot;
-              </p>
-            </div>
-          </div>
+
+              {/* Pet Companion Live Reaction Banner */}
+              <div className="p-3 bg-[#F2EFE9] border border-[#2D3142] rounded-xs flex items-center gap-3">
+                <div className="w-10 h-10 sm:w-11 sm:h-11 bg-[#FAF8F5] border border-[#2D3142] rounded-md flex items-center justify-center shrink-0 overflow-hidden p-0.5 [&>svg]:w-full [&>svg]:h-full [&>img]:w-full [&>img]:h-full">
+                  {renderPetSprite({
+                    isFocusActive: isTimerRunning,
+                    mood: isTimerRunning ? 'focusing' : 'happy',
+                  })}
+                </div>
+
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 font-mono text-[10px] sm:text-[11px] font-bold text-[#2D3142]">
+                    <span>🐾 {pet.name}:</span>
+                    <span className="text-[9px] px-1 bg-[#7FB685] border border-[#2D3142] rounded-xs">
+                      {currentPhase.type === 'focus' ? 'FOCUSED' : 'RELAXED'}
+                    </span>
+                  </div>
+                  <p className="font-sans text-xs text-[#2D3142] font-medium mt-0.5 truncate">
+                    &quot;{getPetDialogue()}&quot;
+                  </p>
+                </div>
+              </div>
+            </>
+          )}
 
           {/* In-Session Subtasks Checklist (Expanded Touch Targets) */}
           {activeTask && activeTask.subtasks.length > 0 && (
@@ -1038,7 +1577,7 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
             </div>
 
             {/* Primary Action Controls */}
-            <div className="grid grid-cols-3 sm:flex sm:items-center gap-2 w-full sm:w-auto">
+            <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 w-full sm:w-auto">
               <button
                 type="button"
                 id="quest-play-pause-btn"
@@ -1060,6 +1599,17 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
                     <span>Resume</span>
                   </>
                 )}
+              </button>
+
+              <button
+                type="button"
+                id="quest-interrupt-btn"
+                onClick={handleInterruptQuest}
+                title="Interrupt sprint, log progress so far, and keep remaining work in your schedule"
+                className="pixel-btn min-h-[44px] flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2.5 bg-[#FFF1E6] hover:bg-[#F8C390] border-2 border-[#2D3142] font-mono text-xs sm:text-sm font-bold text-[#8E4E14] rounded-xs text-center"
+              >
+                <Pause className="w-3.5 h-3.5 shrink-0" />
+                <span>Interrupt</span>
               </button>
 
               <button
@@ -1116,6 +1666,7 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
                     setClassicPreset(mode);
                     setActiveMode(mode);
                     setIsTimerRunning(false);
+                    setClassicLoggedMinutes(0);
                     const mins = preset.minutes;
                     setClassicTimeLeft(mins * 60);
                     setClassicTotalSeconds(mins * 60);
@@ -1159,17 +1710,50 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
             </div>
 
             {/* Controls */}
-            <div className="mt-4 grid grid-cols-3 sm:flex items-center justify-center gap-2 select-none w-full">
+            <div
+              className={`mt-4 grid ${
+                isTimerRunning || classicTimeLeft < classicTotalSeconds ? 'grid-cols-2' : 'grid-cols-3'
+              } sm:flex items-center justify-center gap-2 select-none w-full`}
+            >
               <button
+                type="button"
+                id="classic-play-pause-btn"
                 onClick={handleToggleTimer}
                 className={`pixel-btn min-h-[44px] px-3 sm:px-6 py-2.5 border-2 border-[#2D3142] font-mono text-xs sm:text-sm font-bold rounded-xs text-center ${
                   isTimerRunning ? 'bg-[#F8C390]' : 'bg-[#7FB685] pixel-shadow'
                 }`}
               >
-                <span className="sm:hidden">{isTimerRunning ? 'Pause' : 'Start'}</span>
-                <span className="hidden sm:inline">{isTimerRunning ? 'Pause Sprint' : 'Start Sprint'}</span>
+                <span className="sm:hidden">
+                  {isTimerRunning
+                    ? 'Pause'
+                    : classicTimeLeft < classicTotalSeconds
+                    ? 'Resume'
+                    : 'Start'}
+                </span>
+                <span className="hidden sm:inline">
+                  {isTimerRunning
+                    ? 'Pause Sprint'
+                    : classicTimeLeft < classicTotalSeconds
+                    ? 'Resume Sprint'
+                    : 'Start Sprint'}
+                </span>
               </button>
+
+              {(isTimerRunning || classicTimeLeft < classicTotalSeconds) && (
+                <button
+                  type="button"
+                  id="classic-interrupt-btn"
+                  onClick={handleInterruptClassic}
+                  title="Interrupt sprint and log focus progress so far"
+                  className="pixel-btn min-h-[44px] px-3 sm:px-4 py-2.5 bg-[#FFF1E6] hover:bg-[#F8C390] border-2 border-[#2D3142] font-mono text-xs sm:text-sm font-bold text-[#8E4E14] rounded-xs text-center flex items-center justify-center gap-1.5"
+                >
+                  <Pause className="w-3.5 h-3.5 shrink-0" />
+                  <span>Interrupt</span>
+                </button>
+              )}
+
               <button
+                type="button"
                 onClick={handleAddFiveMin}
                 className="pixel-btn min-h-[44px] px-2 sm:px-3.5 py-2.5 bg-[#FAF8F5] hover:bg-[#F2EFE9] border-2 border-[#2D3142] font-mono text-xs font-bold rounded-xs text-center"
               >
@@ -1177,9 +1761,11 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
                 <span className="hidden sm:inline">+5 Min</span>
               </button>
               <button
+                type="button"
                 onClick={() => {
                   playMechanicalClick(soundEnabled);
                   setIsTimerRunning(false);
+                  setClassicLoggedMinutes(0);
                   const mins = CLASSIC_MODES[classicPreset].minutes;
                   setClassicTimeLeft(mins * 60);
                   setClassicTotalSeconds(mins * 60);
@@ -1305,6 +1891,41 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
           </div>
         </div>
       )}
+
+      {/* ========================================================================= */}
+      {/* 6. ZEN MODE: FULL-SCREEN INTERACTIVE PIXEL STUDY ROOM                     */}
+      {/* ========================================================================= */}
+      <PixelStudyRoom
+        isOpen={activeMode === 'quest' && isQuestActive && isDistractionFree}
+        onClose={() => setZenMode(false)}
+        mode="quest"
+        pet={pet}
+        soundEnabled={soundEnabled}
+        ambientNoise={ambientNoise}
+        onToggleAmbient={onToggleAmbient}
+        activeStation={musicDeck?.activeStation || CURATED_MUSIC_STATIONS[0]}
+        stations={musicDeck?.stations || CURATED_MUSIC_STATIONS}
+        isMusicPlaying={musicDeck?.isPlaying || false}
+        onToggleMusic={() => musicControlRef?.current?.togglePlay()}
+        onSelectStation={(id) => musicControlRef?.current?.selectStation(id)}
+        onStepStation={(dir) => musicControlRef?.current?.stepStation(dir)}
+        coverUrl={musicDeck?.coverUrl}
+        showVinyl={musicDeck?.showVinyl ?? true}
+        onToggleVinyl={() => musicControlRef?.current?.toggleShowVinyl?.()}
+        questConfig={questConfig}
+        currentPhase={currentPhase}
+        currentPhaseIndex={currentPhaseIndex}
+        phaseSecondsLeft={phaseSecondsLeft}
+        isTimerRunning={isTimerRunning}
+        zenTimerMode={zenTimerMode}
+        onToggleZenTimerMode={() => setZenTimerMode((prev) => !prev)}
+        onToggleTimer={handleToggleTimer}
+        onAddFiveMin={handleAddFiveMin}
+        onAdvancePhase={handleAdvancePhase}
+        onInterruptQuest={handleInterruptQuest}
+        activeTask={activeTask}
+        onToggleSubtask={onToggleSubtask}
+      />
     </div>
   );
 };

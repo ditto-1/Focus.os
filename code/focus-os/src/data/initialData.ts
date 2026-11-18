@@ -119,14 +119,17 @@ export const INITIAL_ROUTINES: RoutineItem[] = [
 ];
 
 export const CURATED_MUSIC_STATIONS: MusicStation[] = [
-  // Spotify Focus Embeds
+  // Spotify Focus Stations
   {
     id: 'sp-lofi',
     name: 'Lofi Girl - Beats to Relax / Study',
     service: 'spotify',
     type: 'embed',
     embedSrc: 'https://open.spotify.com/embed/playlist/0vvXsWCC9xrXsKd4FyS8kM?utm_source=generator&theme=0',
-    curator: 'Spotify Official',
+    externalUrl: 'https://open.spotify.com/playlist/0vvXsWCC9xrXsKd4FyS8kM',
+    spotifyUri: 'spotify:playlist:0vvXsWCC9xrXsKd4FyS8kM',
+    entityType: 'Playlist',
+    curator: 'Lofi Girl · Spotify',
     tag: 'LO-FI / BEATS',
   },
   {
@@ -135,75 +138,11 @@ export const CURATED_MUSIC_STATIONS: MusicStation[] = [
     service: 'spotify',
     type: 'embed',
     embedSrc: 'https://open.spotify.com/embed/playlist/37i9dQZF1DWZeKCadgRdKQ?utm_source=generator&theme=0',
+    externalUrl: 'https://open.spotify.com/playlist/37i9dQZF1DWZeKCadgRdKQ',
+    spotifyUri: 'spotify:playlist:37i9dQZF1DWZeKCadgRdKQ',
+    entityType: 'Playlist',
     curator: 'Spotify Official',
     tag: 'AMBIENT / FLOW',
-  },
-  {
-    id: 'sp-synthwave',
-    name: 'ADHD Synthwave Focus',
-    service: 'spotify',
-    type: 'embed',
-    embedSrc: 'https://open.spotify.com/embed/playlist/37i9dQZF1DXdLEN7aqioXM?utm_source=generator&theme=0',
-    curator: 'Retro Chill',
-    tag: 'SYNTH / ENERGY',
-  },
-  {
-    id: 'sp-piano',
-    name: 'Peaceful Piano Focus',
-    service: 'spotify',
-    type: 'embed',
-    embedSrc: 'https://open.spotify.com/embed/playlist/37i9dQZF1DX4sWSpwq3LiO?utm_source=generator&theme=0',
-    curator: 'Spotify Official',
-    tag: 'PIANO / CALM',
-  },
-
-  // Apple Music Focus Embeds
-  {
-    id: 'am-purefocus',
-    name: 'Pure Focus - Apple Music',
-    service: 'applemusic',
-    type: 'embed',
-    embedSrc: 'https://embed.music.apple.com/us/playlist/pure-focus/pl.u-mJy81N4CNV369',
-    curator: 'Apple Music',
-    tag: 'ELECTRONIC FOCUS',
-  },
-  {
-    id: 'am-pianochill',
-    name: 'Piano Chill - Apple Music',
-    service: 'applemusic',
-    type: 'embed',
-    embedSrc: 'https://embed.music.apple.com/us/playlist/piano-chill/pl.u-GgA5eWgt604Gj',
-    curator: 'Apple Music',
-    tag: 'ACOUSTIC',
-  },
-  {
-    id: 'am-ambient',
-    name: 'Echoes of Ambient Calm',
-    service: 'applemusic',
-    type: 'embed',
-    embedSrc: 'https://embed.music.apple.com/us/playlist/ambient-focus/pl.u-38oW981IqjD3E',
-    curator: 'Apple Music',
-    tag: 'SPATIAL SOUND',
-  },
-
-  // Built-in Retro Chiptune & Lo-Fi Synthesizer
-  {
-    id: 'retro-pastello',
-    name: 'Pocket Chiptune Flow',
-    service: 'retro_lofi',
-    type: 'stream',
-    embedSrc: '',
-    curator: 'focus.os Audio Engine',
-    tag: '8-BIT RELAX',
-  },
-  {
-    id: 'retro-rain',
-    name: 'Brown Noise Rain Hum',
-    service: 'retro_lofi',
-    type: 'stream',
-    embedSrc: '',
-    curator: 'Sensory Audio Engine',
-    tag: 'SOUND MASKING',
   },
 ];
 
@@ -217,38 +156,6 @@ export const INITIAL_WEEK_ACTIVITY: DayActivity[] = [
   { date: 'Sun (Today)', minutesFocused: 40, questsCompleted: 4, level: 2 },
 ];
 
-export const SENSORY_GROUNDING_STEPS = [
-  {
-    count: 5,
-    sense: 'SEE',
-    prompt: 'Look around your room. Name 5 things you can see right now.',
-    examples: ['Wooden desk grain', 'Dust motes in light', 'Green leaf on plant', 'Ceramic coffee cup', 'Pattern on curtain'],
-  },
-  {
-    count: 4,
-    sense: 'TOUCH',
-    prompt: 'Feel your surroundings. Notice 4 things you can physically touch.',
-    examples: ['Fabric of your sleeve', 'Cool desk surface', 'Feet flat against the floor', 'Keycaps under fingertips'],
-  },
-  {
-    count: 3,
-    sense: 'HEAR',
-    prompt: 'Close your eyes for 5 seconds. Name 3 quiet sounds around you.',
-    examples: ['Hum of computer fan', 'Distant traffic or birds', 'Your steady breathing'],
-  },
-  {
-    count: 2,
-    sense: 'SMELL',
-    prompt: 'Take a slow, deep breath. Name 2 scents in the air.',
-    examples: ['Fresh air from window', 'Warm herbal tea or coffee'],
-  },
-  {
-    count: 1,
-    sense: 'TASTE or AFFIRMATION',
-    prompt: 'Notice 1 taste, or tell yourself: "I am safe in this present moment."',
-    examples: ['Minty freshness of water', '"I take things one gentle breath at a time"'],
-  },
-];
 
 export const NEW_USER_INITIAL_TASKS: TaskItem[] = [
   {

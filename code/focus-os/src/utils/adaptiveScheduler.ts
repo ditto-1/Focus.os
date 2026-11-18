@@ -107,8 +107,22 @@ export function parseDeadlineToUrgency(deadlineStr: string | undefined): {
     };
   }
 
-  // 5. Try parsing as standard date
-  const parsedDate = Date.parse(deadlineStr);
+  // 5. Try parsing local calendar date (YYYY-MM-DD) with optional time (HH:mm) first
+  const calendarMatch = /^(\d{4})-(\d{2})-(\d{2})(?:[T\s](\d{2}):(\d{2}))?$/.exec(deadlineStr.trim());
+  let parsedDate = NaN;
+  if (calendarMatch) {
+    const year = Number(calendarMatch[1]);
+    const month = Number(calendarMatch[2]) - 1;
+    const day = Number(calendarMatch[3]);
+    const hasTime = calendarMatch[4] !== undefined && calendarMatch[5] !== undefined;
+    const hour = hasTime ? Number(calendarMatch[4]) : 23;
+    const minute = hasTime ? Number(calendarMatch[5]) : 59;
+    const second = hasTime ? 0 : 59;
+    parsedDate = new Date(year, month, day, hour, minute, second).getTime();
+  } else {
+    parsedDate = Date.parse(deadlineStr);
+  }
+
   if (!isNaN(parsedDate)) {
     const diffHours = (parsedDate - Date.now()) / (1000 * 60 * 60);
     if (diffHours < 0) {

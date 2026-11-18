@@ -11,6 +11,13 @@ import {
   RotateCcw,
   Zap,
   Info,
+  Archive,
+  Calendar,
+  Trash2,
+  ArrowUpDown,
+  Music,
+  Link2,
+  Unlink,
 } from 'lucide-react';
 import {
   FontSettings,
@@ -18,10 +25,20 @@ import {
   FontSizeOption,
   PetSpecies,
   PetState,
+  TaskItem,
+  ArchiveRetention,
 } from '../types';
 import { PET_SPECIES_CONFIGS, getCurrentPetStage } from '../data/petEvolutions';
 import { playMechanicalClick, playChiptuneBeep } from '../utils/audio';
 import { CustomPetStudio } from './CustomPetStudio';
+import { SpotifyConnectModal } from './SpotifyConnectModal';
+import { spotifyApi, SpotifyStatusResponse } from '../services/apiClient';
+import {
+  isTaskArchived,
+  getTaskCompletionTimestamp,
+  sortCompletedTasksByDate,
+  groupCompletedTasksByMonth,
+} from '../utils/archive';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -34,7 +51,13 @@ interface SettingsModalProps {
   onToggleSound: () => void;
   ambientNoise: boolean;
   onToggleAmbient: () => void;
-  initialTab?: 'fonts' | 'pet' | 'rewards' | 'sound';
+  initialTab?: 'fonts' | 'pet' | 'rewards' | 'sound' | 'archive';
+  tasks?: TaskItem[];
+  archiveRetention?: ArchiveRetention;
+  onUpdateArchiveRetention?: (retention: ArchiveRetention) => void;
+  onRestoreTask?: (taskId: string) => void;
+  onDeleteTask?: (taskId: string) => void;
+  userName?: string;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -49,15 +72,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   ambientNoise,
   onToggleAmbient,
   initialTab = 'fonts',
+  tasks = [],
+  archiveRetention = 'week',
+  onUpdateArchiveRetention,
+  onRestoreTask,
+  onDeleteTask,
+  userName,
 }) => {
-  const [activeTab, setActiveTab] = useState<'fonts' | 'pet' | 'rewards' | 'sound'>(initialTab);
+  const [activeTab, setActiveTab] = useState<'fonts' | 'pet' | 'rewards' | 'sound' | 'archive'>(initialTab);
   const [petNameInput, setPetNameInput] = useState(pet.name);
+  const [archiveViewMode, setArchiveViewMode] = useState<'month' | 'date'>('month');
+  const [archiveSortDir, setArchiveSortDir] = useState<'desc' | 'asc'>('desc');
+  const [archiveSearch, setArchiveSearch] = useState<string>('');
+  const [spotifyStatus, setSpotifyStatus] = useState<SpotifyStatusResponse | null>(null);
+  const [isSpotifyModalOpen, setIsSpotifyModalOpen] = useState<boolean>(false);
 
   // Sync initialTab when modal opens
   useEffect(() => {
     if (isOpen) {
       setActiveTab(initialTab);
       setPetNameInput(pet.name);
+      spotifyApi.getStatus().then(setSpotifyStatus);
     }
   }, [isOpen, initialTab, pet.name]);
 
@@ -187,22 +222,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         {/* Tab Selector Row */}
-        <div className="grid grid-cols-4 border-b-2 border-[#2D3142] bg-[#F2EFE9]">
+        <div className="grid grid-cols-5 border-b-2 border-[#2D3142] bg-[#F2EFE9]">
           <button
             id="settings-tab-fonts"
             onClick={() => {
               playMechanicalClick(soundEnabled);
               setActiveTab('fonts');
             }}
-            className={`pixel-btn min-h-[40px] py-2 px-1 sm:px-3 font-mono text-[10px] sm:text-xs font-bold flex items-center justify-center gap-1 sm:gap-1.5 border-r border-[#2D3142] transition-colors ${
+            className={`pixel-btn min-h-[40px] py-2 px-1 sm:px-2 font-mono text-[10px] sm:text-xs font-bold flex items-center justify-center gap-1 border-r border-[#2D3142] transition-colors ${
               activeTab === 'fonts'
                 ? 'bg-[#FAF8F5] text-[#2D3142] border-b-2 border-b-[#FAF8F5] -mb-[2px] font-bold'
                 : 'bg-transparent text-[#2D3142]/70 hover:bg-[#FAF8F5]/60'
             }`}
           >
             <Type className="w-3.5 h-3.5 shrink-0" />
-            <span className="hidden sm:inline">FONTS & TEXT</span>
-            <span className="sm:hidden">FONTS</span>
+            <span className="hidden sm:inline">FONTS</span>
+            <span className="sm:hidden">FONT</span>
           </button>
 
           <button
@@ -211,15 +246,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               playMechanicalClick(soundEnabled);
               setActiveTab('pet');
             }}
-            className={`pixel-btn min-h-[40px] py-2 px-1 sm:px-3 font-mono text-[10px] sm:text-xs font-bold flex items-center justify-center gap-1 sm:gap-1.5 border-r border-[#2D3142] transition-colors ${
+            className={`pixel-btn min-h-[40px] py-2 px-1 sm:px-2 font-mono text-[10px] sm:text-xs font-bold flex items-center justify-center gap-1 border-r border-[#2D3142] transition-colors ${
               activeTab === 'pet'
                 ? 'bg-[#FAF8F5] text-[#2D3142] border-b-2 border-b-[#FAF8F5] -mb-[2px] font-bold'
                 : 'bg-transparent text-[#2D3142]/70 hover:bg-[#FAF8F5]/60'
             }`}
           >
             <Sparkles className="w-3.5 h-3.5 text-[#F4A261] shrink-0" />
-            <span className="hidden sm:inline">PET & EVO</span>
-            <span className="sm:hidden">PET</span>
+            <span>PET</span>
           </button>
 
           <button
@@ -228,15 +262,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               playMechanicalClick(soundEnabled);
               setActiveTab('rewards');
             }}
-            className={`pixel-btn min-h-[40px] py-2 px-1 sm:px-3 font-mono text-[10px] sm:text-xs font-bold flex items-center justify-center gap-1 sm:gap-1.5 border-r border-[#2D3142] transition-colors ${
+            className={`pixel-btn min-h-[40px] py-2 px-1 sm:px-2 font-mono text-[10px] sm:text-xs font-bold flex items-center justify-center gap-1 border-r border-[#2D3142] transition-colors ${
               activeTab === 'rewards'
                 ? 'bg-[#FAF8F5] text-[#2D3142] border-b-2 border-b-[#FAF8F5] -mb-[2px] font-bold'
                 : 'bg-transparent text-[#2D3142]/70 hover:bg-[#FAF8F5]/60'
             }`}
           >
             <Heart className="w-3.5 h-3.5 text-[#E76F51] shrink-0" />
-            <span className="hidden sm:inline">RULES</span>
-            <span className="sm:hidden">RULES</span>
+            <span>RULES</span>
           </button>
 
           <button
@@ -245,7 +278,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               playMechanicalClick(soundEnabled);
               setActiveTab('sound');
             }}
-            className={`pixel-btn min-h-[40px] py-2 px-1 sm:px-3 font-mono text-[10px] sm:text-xs font-bold flex items-center justify-center gap-1 sm:gap-1.5 transition-colors ${
+            className={`pixel-btn min-h-[40px] py-2 px-1 sm:px-2 font-mono text-[10px] sm:text-xs font-bold flex items-center justify-center gap-1 border-r border-[#2D3142] transition-colors ${
               activeTab === 'sound'
                 ? 'bg-[#FAF8F5] text-[#2D3142] border-b-2 border-b-[#FAF8F5] -mb-[2px] font-bold'
                 : 'bg-transparent text-[#2D3142]/70 hover:bg-[#FAF8F5]/60'
@@ -253,6 +286,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           >
             <Volume2 className="w-3.5 h-3.5 shrink-0" />
             <span>AUDIO</span>
+          </button>
+
+          <button
+            id="settings-tab-archive"
+            onClick={() => {
+              playMechanicalClick(soundEnabled);
+              setActiveTab('archive');
+            }}
+            className={`pixel-btn min-h-[40px] py-2 px-1 sm:px-2 font-mono text-[10px] sm:text-xs font-bold flex items-center justify-center gap-1 transition-colors ${
+              activeTab === 'archive'
+                ? 'bg-[#FAF8F5] text-[#2D3142] border-b-2 border-b-[#FAF8F5] -mb-[2px] font-bold'
+                : 'bg-transparent text-[#2D3142]/70 hover:bg-[#FAF8F5]/60'
+            }`}
+          >
+            <Archive className="w-3.5 h-3.5 text-[#35693F] shrink-0" />
+            <span className="hidden sm:inline">ARCHIVE</span>
+            <span className="sm:hidden">LOG</span>
           </button>
         </div>
 
@@ -681,8 +731,294 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <span>{ambientNoise ? 'PLAYING' : 'OFF'}</span>
                 </button>
               </div>
+
+              <div className="p-3 bg-[#FAF8F5] border-2 border-[#2D3142] rounded-xl flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <div className="font-mono text-xs font-bold text-[#2D3142] flex items-center gap-1.5">
+                    <Music className="w-3.5 h-3.5" />
+                    <span>SPOTIFY ACCOUNT</span>
+                  </div>
+                  <p className="font-sans text-xs text-[#2D3142]/70 mt-0.5">
+                    {spotifyStatus?.connected
+                      ? `Connected as ${spotifyStatus.profile?.displayName || 'Spotify user'}`
+                      : 'Authorize your Spotify account to spin your own playlists on the Focus Deck.'}
+                  </p>
+                </div>
+
+                {spotifyStatus?.connected ? (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      playMechanicalClick(soundEnabled);
+                      await spotifyApi.disconnect();
+                      const updated = await spotifyApi.getStatus();
+                      setSpotifyStatus(updated);
+                    }}
+                    className="pixel-btn px-3 py-1.5 bg-[#FAF8F5] hover:bg-[#ffdad6] border-2 border-[#2D3142] rounded-lg font-mono text-xs font-bold text-[#ba1a1a] flex items-center gap-1.5"
+                  >
+                    <Unlink className="w-3.5 h-3.5" />
+                    <span>Disconnect</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playMechanicalClick(soundEnabled);
+                      setIsSpotifyModalOpen(true);
+                    }}
+                    className="pixel-btn px-3 py-1.5 bg-[#7FB685] hover:bg-[#A3CFAB] border-2 border-[#2D3142] rounded-lg font-mono text-xs font-bold text-[#2D3142] pixel-shadow-sm flex items-center gap-1.5"
+                  >
+                    <Link2 className="w-3.5 h-3.5" />
+                    <span>Connect Spotify</span>
+                  </button>
+                )}
+              </div>
+
+              <SpotifyConnectModal
+                isOpen={isSpotifyModalOpen}
+                onClose={() => setIsSpotifyModalOpen(false)}
+                onAuthorized={() => {
+                  spotifyApi.getStatus().then(setSpotifyStatus);
+                }}
+                soundEnabled={soundEnabled}
+                userName={userName}
+              />
             </div>
           )}
+
+          {/* ========================================================================= */}
+          {/* TAB 5: COMPLETED TASK ARCHIVE & RETENTION                                 */}
+          {/* ========================================================================= */}
+          {activeTab === 'archive' && (() => {
+            const completedTasks = tasks.filter((t) => t.completed);
+            const filteredCompleted = archiveSearch.trim()
+              ? completedTasks.filter((t) =>
+                  t.title.toLowerCase().includes(archiveSearch.trim().toLowerCase())
+                )
+              : completedTasks;
+            const sortedByDate = sortCompletedTasksByDate(filteredCompleted, archiveSortDir);
+            const groupedByMonth = groupCompletedTasksByMonth(filteredCompleted, archiveSortDir);
+            const archivedOnlyCount = completedTasks.filter((t) =>
+              isTaskArchived(t, archiveRetention)
+            ).length;
+
+            const renderArchivedRow = (task: TaskItem) => {
+              const completedTs = getTaskCompletionTimestamp(task);
+              const dateLabel = new Date(completedTs).toLocaleDateString('en-US', {
+                month: 'short',
+                day: 'numeric',
+                year: 'numeric',
+              });
+              const isOlderThanWindow = isTaskArchived(task, archiveRetention);
+
+              return (
+                <div
+                  key={task.id}
+                  className="p-2.5 bg-[#FAF8F5] border border-[#2D3142] rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-mono text-xs font-bold text-[#2D3142] truncate">
+                        {task.title}
+                      </span>
+                      <span
+                        className={`font-mono text-[9px] font-bold px-1.5 py-0.2 border border-[#2D3142]/50 rounded-xs ${
+                          isOlderThanWindow
+                            ? 'bg-[#E4DFD5] text-[#2D3142]/80'
+                            : 'bg-[#EBF3EC] text-[#35693F]'
+                        }`}
+                      >
+                        {isOlderThanWindow ? 'Archived' : 'In Completed'}
+                      </span>
+                    </div>
+                    <div className="font-mono text-[10px] text-[#2D3142]/70 mt-0.5 flex flex-wrap items-center gap-2">
+                      <span>Completed {dateLabel}</span>
+                      <span>·</span>
+                      <span className="capitalize">{task.category}</span>
+                      <span>·</span>
+                      <span>~{task.estimatedMinutes}m (+{task.staminaPoints} SP)</span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {onRestoreTask && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playMechanicalClick(soundEnabled);
+                          onRestoreTask(task.id);
+                        }}
+                        className="pixel-btn px-2.5 py-1 bg-[#CADBFB] hover:bg-[#B4C5E4] border border-[#2D3142] rounded-xs font-mono text-[10px] font-bold text-[#2D3142] flex items-center gap-1"
+                        title="Restore task back to active list"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>Restore</span>
+                      </button>
+                    )}
+                    {onDeleteTask && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playMechanicalClick(soundEnabled);
+                          onDeleteTask(task.id);
+                        }}
+                        className="pixel-btn p-1.5 bg-[#FAF8F5] hover:bg-[#ffdad6] border border-[#2D3142]/40 rounded-xs text-[#2D3142]/70 hover:text-[#BA1A1A]"
+                        title="Delete permanently"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            };
+
+            return (
+              <div className="space-y-4">
+                {/* Retention Selector */}
+                <div className="p-3 bg-[#FAF8F5] border-2 border-[#2D3142] rounded-xl space-y-2">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <div className="font-mono text-xs font-bold text-[#2D3142]">
+                        AUTO-ARCHIVE COMPLETED TASKS AFTER
+                      </div>
+                      <p className="font-sans text-[11px] text-[#2D3142]/75 mt-0.5">
+                        Tasks leave Planner&apos;s Completed tab once older than this window and stay stored here ({completedTasks.length} total, {archivedOnlyCount} archived).
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        id="archive-retention-week-btn"
+                        onClick={() => {
+                          playMechanicalClick(soundEnabled);
+                          onUpdateArchiveRetention?.('week');
+                        }}
+                        className={`pixel-btn px-3 py-1.5 border-2 border-[#2D3142] rounded-lg font-mono text-xs font-bold ${
+                          archiveRetention === 'week'
+                            ? 'bg-[#7FB685] text-[#2D3142] pixel-shadow-sm'
+                            : 'bg-[#F2EFE9] text-[#2D3142]/70'
+                        }`}
+                      >
+                        1 Week
+                      </button>
+                      <button
+                        type="button"
+                        id="archive-retention-month-btn"
+                        onClick={() => {
+                          playMechanicalClick(soundEnabled);
+                          onUpdateArchiveRetention?.('month');
+                        }}
+                        className={`pixel-btn px-3 py-1.5 border-2 border-[#2D3142] rounded-lg font-mono text-xs font-bold ${
+                          archiveRetention === 'month'
+                            ? 'bg-[#7FB685] text-[#2D3142] pixel-shadow-sm'
+                            : 'bg-[#F2EFE9] text-[#2D3142]/70'
+                        }`}
+                      >
+                        1 Month
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* View Mode (By Month vs By Date), Sort Order, Search */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      id="archive-view-month-btn"
+                      onClick={() => {
+                        playMechanicalClick(soundEnabled);
+                        setArchiveViewMode('month');
+                      }}
+                      className={`pixel-btn px-2.5 py-1 border border-[#2D3142] rounded-xs font-mono text-[11px] font-bold flex items-center gap-1 ${
+                        archiveViewMode === 'month'
+                          ? 'bg-[#CADBFB] text-[#2D3142] pixel-shadow-sm'
+                          : 'bg-[#FAF8F5] text-[#2D3142]/70'
+                      }`}
+                    >
+                      <Calendar className="w-3 h-3" />
+                      <span>By Month</span>
+                    </button>
+                    <button
+                      type="button"
+                      id="archive-view-date-btn"
+                      onClick={() => {
+                        playMechanicalClick(soundEnabled);
+                        setArchiveViewMode('date');
+                      }}
+                      className={`pixel-btn px-2.5 py-1 border border-[#2D3142] rounded-xs font-mono text-[11px] font-bold flex items-center gap-1 ${
+                        archiveViewMode === 'date'
+                          ? 'bg-[#CADBFB] text-[#2D3142] pixel-shadow-sm'
+                          : 'bg-[#FAF8F5] text-[#2D3142]/70'
+                      }`}
+                    >
+                      <Archive className="w-3 h-3" />
+                      <span>By Date</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      id="archive-sort-dir-btn"
+                      onClick={() => {
+                        playMechanicalClick(soundEnabled);
+                        setArchiveSortDir((prev) => (prev === 'desc' ? 'asc' : 'desc'));
+                      }}
+                      className="pixel-btn px-2.5 py-1 bg-[#FAF8F5] hover:bg-[#F2EFE9] border border-[#2D3142] rounded-xs font-mono text-[11px] font-bold text-[#2D3142] flex items-center gap-1"
+                    >
+                      <ArrowUpDown className="w-3 h-3" />
+                      <span>{archiveSortDir === 'desc' ? 'Newest' : 'Oldest'}</span>
+                    </button>
+                  </div>
+
+                  <input
+                    type="text"
+                    value={archiveSearch}
+                    onChange={(e) => setArchiveSearch(e.target.value)}
+                    placeholder="Search completed tasks..."
+                    className="flex-1 sm:flex-initial sm:w-48 px-2.5 py-1 bg-[#FAF8F5] border border-[#2D3142] rounded-xs font-sans text-xs text-[#2D3142] focus:outline-none"
+                  />
+                </div>
+
+                {/* Archive List */}
+                {filteredCompleted.length === 0 ? (
+                  <div className="p-6 text-center bg-[#F2EFE9] border-2 border-dashed border-[#2D3142] rounded-xl">
+                    <p className="font-mono text-xs font-bold text-[#2D3142]">
+                      NO COMPLETED TASKS IN ARCHIVE YET.
+                    </p>
+                    <p className="font-sans text-[11px] text-[#2D3142]/70 mt-1">
+                      Completed tasks appear here automatically so you can track every win across weeks and months.
+                    </p>
+                  </div>
+                ) : archiveViewMode === 'month' ? (
+                  <div className="space-y-3">
+                    {groupedByMonth.map((group) => (
+                      <div
+                        key={group.monthKey}
+                        className="bg-[#F2EFE9] border-2 border-[#2D3142] rounded-xl p-3 space-y-2"
+                      >
+                        <div className="flex items-center justify-between border-b border-[#2D3142]/20 pb-1.5">
+                          <span className="font-mono text-xs font-bold text-[#2D3142]">
+                            📅 {group.monthLabel}
+                          </span>
+                          <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 bg-[#CADBFB] border border-[#2D3142] rounded-xs">
+                            {group.tasks.length} {group.tasks.length === 1 ? 'task' : 'tasks'}
+                          </span>
+                        </div>
+                        <div className="space-y-1.5">
+                          {group.tasks.map(renderArchivedRow)}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {sortedByDate.map(renderArchivedRow)}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
         </div>
 
         {/* Modal Footer */}

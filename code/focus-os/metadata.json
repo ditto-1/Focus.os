@@ -1,6 +1,8 @@
 {
-  "name": "focus.os",
-  "description": "Tactile retro handheld focus & mindfulness companion with adaptive 'What should I do now?' planning, AI task breakdown, Spotify/Apple Music focus controller, recurring routines, and digital pocket buddy.",
+  "name": "Remix Remix Cozy Pastel Pixel",
+  "description": "Tactile retro handheld focus \u0026 mindfulness companion with adaptive \u0027What should I do now?\u0027 planning, AI task breakdown, Spotify/Apple Music focus controller, recurring routines, and digital pocket buddy.",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

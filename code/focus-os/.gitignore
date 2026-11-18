@@ -6,4 +6,6 @@ coverage/
 *.log
 .env*
 !.env.example
-focus_os.sqlite
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal

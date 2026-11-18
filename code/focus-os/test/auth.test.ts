@@ -7,6 +7,7 @@ import {
   hashSessionToken,
   validateRegistrationInput,
   validateLoginInput,
+  validateUsernameFormat,
   DatabaseService,
 } from '../server/db';
 
@@ -67,26 +68,33 @@ async function runAuthSecurityTests() {
   console.log('  ✅ PASS: 256-bit cryptographic entropy and SHA-256 storage hashing confirmed');
 
   // =========================================================================
-  // Test 5: Password policy and registration validation bounds (min 12 chars)
+  // Test 5: Password policy and registration/login validation bounds (min 8 chars)
   // =========================================================================
-  console.log('Test 5: Password minimum length (12 characters) & validation bounds');
+  console.log('Test 5: Password minimum length (8 characters) & validation bounds');
   const shortPassResult = validateRegistrationInput({
     username: 'validuser',
     email: 'valid@focus.test',
-    password: 'short78',
+    password: 'short77',
     name: 'Valid Name',
   });
-  assert.strictEqual(shortPassResult.valid, false, 'Password under 12 characters must fail validation');
-  assert.ok(shortPassResult.errors.password.includes('12 characters'), 'Error must specify 12 characters');
+  assert.strictEqual(shortPassResult.valid, false, 'Password under 8 characters must fail registration validation');
+  assert.ok(shortPassResult.errors.password.includes('8 characters'), 'Error must specify 8 characters');
 
   const validPassResult = validateRegistrationInput({
     username: 'validuser',
     email: 'valid@focus.test',
-    password: 'ValidSecretPass123!',
+    password: 'Valid8Ch',
     name: 'Valid Name',
   });
-  assert.strictEqual(validPassResult.valid, true, 'Password >= 12 characters must pass validation');
-  console.log('  ✅ PASS: 12-character minimum password policy enforced');
+  assert.strictEqual(validPassResult.valid, true, 'Password >= 8 characters must pass registration validation');
+
+  const shortLoginResult = validateLoginInput({ identifier: 'validuser', password: 'short77' });
+  assert.strictEqual(shortLoginResult.valid, false, 'Password under 8 characters must fail login validation');
+  assert.ok(shortLoginResult.errors.password.includes('8 characters'), 'Login error must specify 8 characters');
+
+  const validLoginResult = validateLoginInput({ identifier: 'validuser', password: 'Valid8Ch' });
+  assert.strictEqual(validLoginResult.valid, true, 'Password >= 8 characters must pass login validation');
+  console.log('  ✅ PASS: 8-character minimum password policy enforced for sign in and sign up');
 
   // =========================================================================
   // Test 6: Database session lifecycle: lookup, expiration, and revocation
@@ -215,7 +223,14 @@ async function runAuthSecurityTests() {
     );
   }
   assert.strictEqual(duplicateCaught, true, 'Duplicate username must throw database constraint error');
-  console.log('  ✅ PASS: Database-level uniqueness constraints prevent duplicate concurrent registrations');
+
+  // Also test case-insensitive username availability & format helpers
+  assert.strictEqual(db.isUsernameAvailable('TestPilot'), false, 'Existing username must be unavailable case-insensitively');
+  assert.strictEqual(db.isUsernameAvailable('fresh_pilot'), true, 'Unused username must be available');
+  assert.ok(validateUsernameFormat('ab') !== null, 'Username under 3 chars must fail format validation');
+  assert.strictEqual(validateUsernameFormat('fresh_pilot-2'), null, 'Valid username must pass format validation');
+
+  console.log('  ✅ PASS: Database-level uniqueness constraints and availability checks prevent duplicate registrations');
 
   console.log('\n=================================================================');
   console.log('All 8 Authentication & Authorization Security Tests Passed!');

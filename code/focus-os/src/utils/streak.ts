@@ -9,15 +9,27 @@ export interface StreakInfo {
   streakDays: boolean[]; // true/false for recent days
 }
 
-const STREAK_KEY = 'cozy_pocket_daily_streak_count';
-const LAST_DATE_KEY = 'cozy_pocket_streak_last_achieved_date';
+const STREAK_KEY_PREFIX = 'cozy_pocket_daily_streak_count';
+const LAST_DATE_KEY_PREFIX = 'cozy_pocket_streak_last_achieved_date';
+
+function getStreakKey(userId?: string): string {
+  return userId ? `${STREAK_KEY_PREFIX}_${userId}` : STREAK_KEY_PREFIX;
+}
+
+function getLastDateKey(userId?: string): string {
+  return userId ? `${LAST_DATE_KEY_PREFIX}_${userId}` : LAST_DATE_KEY_PREFIX;
+}
 
 export function calculateDailyStreak(
   activityLog: DayActivity[],
-  targetMinutes: number = 30
+  targetMinutes: number = 30,
+  userId?: string
 ): StreakInfo {
   const todayIdx = activityLog.length - 1;
-  const today = todayIdx >= 0 ? activityLog[todayIdx] : { minutesFocused: 0, date: 'Today', questsCompleted: 0, level: 0 as const };
+  const today =
+    todayIdx >= 0
+      ? activityLog[todayIdx]
+      : { minutesFocused: 0, date: 'Today', questsCompleted: 0, level: 0 as const };
   const todayMinutes = today.minutesFocused;
   const isTodayTargetMet = todayMinutes >= targetMinutes;
   const minutesRemaining = Math.max(0, targetMinutes - todayMinutes);
@@ -47,10 +59,10 @@ export function calculateDailyStreak(
     }
   }
 
-  // Also check stored streak count to never artificially wipe user's hard-earned streak
+  // Also check stored streak count to preserve prior earned days if log only spans 7 days
   let storedStreak = 0;
   try {
-    const raw = localStorage.getItem(STREAK_KEY);
+    const raw = localStorage.getItem(getStreakKey(userId));
     if (raw) {
       storedStreak = parseInt(raw, 10) || 0;
     }
@@ -58,9 +70,8 @@ export function calculateDailyStreak(
     // fallback
   }
 
-  // The effective streak is the higher of stored or calculated from log
-  // If stored streak exists and today is met, make sure it reflects today
-  const effectiveStreak = Math.max(streakFromLog, storedStreak || (isTodayTargetMet ? 5 : 4));
+  // Never synthesize a fake non-zero streak when both log and storage are 0
+  const effectiveStreak = Math.max(streakFromLog, storedStreak);
 
   // Recent days status (last 5-7 days)
   const streakDays = activityLog.map((day) => day.minutesFocused >= targetMinutes);
@@ -75,11 +86,24 @@ export function calculateDailyStreak(
   };
 }
 
-export function recordStreakTargetMet(newStreak: number): void {
+export function recordStreakTargetMet(newStreak: number, userId?: string): void {
   try {
     const todayStr = new Date().toISOString().split('T')[0];
-    localStorage.setItem(STREAK_KEY, newStreak.toString());
-    localStorage.setItem(LAST_DATE_KEY, todayStr);
+    localStorage.setItem(getStreakKey(userId), newStreak.toString());
+    localStorage.setItem(getLastDateKey(userId), todayStr);
+  } catch {
+    // Ignore
+  }
+}
+
+export function resetStreakStorage(userId?: string): void {
+  try {
+    localStorage.removeItem(STREAK_KEY_PREFIX);
+    localStorage.removeItem(LAST_DATE_KEY_PREFIX);
+    if (userId) {
+      localStorage.removeItem(getStreakKey(userId));
+      localStorage.removeItem(getLastDateKey(userId));
+    }
   } catch {
     // Ignore
   }
