@@ -1,11 +1,25 @@
+# Dependencies
 node_modules/
+
+# Build output
 build/
 dist/
 coverage/
+
+# OS files
 .DS_Store
+
+# Logs
 *.log
+
+# Environment variables
 .env*
 !.env.example
+
+# Local databases
 *.sqlite
-*.sqlite-shm
-*.sqlite-wal
+*.sqlite3
+*.db
+
+# Firebase local configuration
+firebase-applet-config.json

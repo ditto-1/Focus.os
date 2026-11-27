@@ -1,5 +1,5 @@
 import assert from 'node:assert';
-import { TaskItem } from '../src/types';
+import { MilestoneDeadline, TaskItem } from '../src/types';
 import {
   isTaskArchived,
   sortCompletedTasksByDate,
@@ -14,6 +14,8 @@ import {
   getCountdownBadge,
   extractWorkDeadlines,
   formatLocalDateKey,
+  isMilestonePast,
+  isMilestoneArchived,
 } from '../src/utils/deadlines';
 
 console.log('🧪 Starting FOCUS.OS Archive, Calendar Deadlines & Zero-Streak Test Suite...\n');
@@ -160,6 +162,48 @@ runTest('Test 6: Completing Work deadlines exclude completed tasks and sort earl
     ['w-early', 'w-later', 'w-flex'],
     'Completed tasks excluded and active work sorted chronologically with flexible last'
   );
+});
+
+runTest('Test 7: Exams, lab evals & quizzes auto-archive once scheduled date and time pass', () => {
+  const nowAt1405 = new Date(2026, 10, 27, 14, 5, 0).getTime();
+
+  const pastTimedQuiz: MilestoneDeadline = {
+    id: 'ms-1',
+    title: 'DBMS Quiz 4',
+    kind: 'quiz',
+    date: '2026-11-27',
+    time: '14:00',
+    createdAt: nowAt1405 - 60000,
+  };
+  const futureTimedLab: MilestoneDeadline = {
+    id: 'ms-2',
+    title: 'OS Lab Eval #3',
+    kind: 'lab_eval',
+    date: '2026-11-27',
+    time: '15:30',
+    createdAt: nowAt1405 - 60000,
+  };
+  const allDayTodayExam: MilestoneDeadline = {
+    id: 'ms-3',
+    title: 'Algorithms Exam',
+    kind: 'exam',
+    date: '2026-11-27',
+    createdAt: nowAt1405 - 60000,
+  };
+  const yesterdayExam: MilestoneDeadline = {
+    id: 'ms-4',
+    title: 'Networks Quiz',
+    kind: 'quiz',
+    date: '2026-11-26',
+    createdAt: nowAt1405 - 120000,
+  };
+
+  assert.strictEqual(isMilestonePast(pastTimedQuiz, nowAt1405), true, '14:00 quiz is past at 14:05');
+  assert.strictEqual(isMilestoneArchived(pastTimedQuiz, nowAt1405), true, 'Past timed quiz moves to archive');
+  assert.strictEqual(isMilestonePast(futureTimedLab, nowAt1405), false, '15:30 lab eval is still upcoming at 14:05');
+  assert.strictEqual(isMilestoneArchived(futureTimedLab, nowAt1405), false, 'Upcoming lab eval stays in active list');
+  assert.strictEqual(isMilestonePast(allDayTodayExam, nowAt1405), false, 'All-day today exam stays active until end of day');
+  assert.strictEqual(isMilestonePast(yesterdayExam, nowAt1405), true, 'Yesterday exam is past and archived');
 });
 
 console.log(`\n========================================`);

@@ -73,6 +73,7 @@ export interface MilestoneDeadline {
   time?: string; // optional HH:mm
   courseOrNote?: string;
   completed?: boolean;
+  archivedAt?: number;
   createdAt: number;
 }
 
@@ -220,21 +221,43 @@ export interface AuthUser {
   createdAt: number;
 }
 
+export interface PlaylistTrackItem {
+  id: string;
+  uri: string;
+  name: string;
+  artist: string;
+  durationMs: number;
+  coverUrl?: string;
+}
+
 export interface MusicDeckControlHandle {
   togglePlay: () => void;
   selectStation: (stationId: string) => void;
   stepStation: (direction: -1 | 1) => void;
   toggleShowVinyl?: () => void;
+  toggleShuffle?: () => void;
+  playTrack?: (track: PlaylistTrackItem) => void;
+  stepTrack?: (direction: -1 | 1) => void;
+  loadLink?: (rawUrl: string) => { ok: boolean; error?: string };
 }
 
 export interface MusicDeckSnapshot {
-  activeStation: MusicStation;
+  activeStation: MusicStation | null;
   stations: MusicStation[];
   isPlaying: boolean;
   coverUrl?: string;
   showVinyl?: boolean;
+  currentTrack?: PlaylistTrackItem | null;
+  playlistTracks?: PlaylistTrackItem[];
+  isLoadingTracks?: boolean;
+  isShuffled?: boolean;
 }
 
+export type StudyRoomSky = 'twilight' | 'midnight' | 'dusk' | 'dawn';
 
-
-
+export type StudyRoomThemeId =
+  | 'cozy_loft'
+  | 'rainy_cafe'
+  | 'greenhouse'
+  | 'arcane_library'
+  | 'space_observatory';

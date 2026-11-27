@@ -243,6 +243,28 @@ body.font-spacing-roomy {
   animation: pixel-twinkle 2.8s steps(2, end) 1.4s infinite;
 }
 
+@keyframes pixel-pet-walk {
+  0% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  25% {
+    transform: translateY(-4px) rotate(-3deg);
+  }
+  50% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  75% {
+    transform: translateY(-4px) rotate(3deg);
+  }
+  100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+}
+
+.pixel-pet-walk {
+  animation: pixel-pet-walk 0.42s steps(4, end) infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .pixel-steam-1,
   .pixel-steam-2,
@@ -251,6 +273,7 @@ body.font-spacing-roomy {
   .pixel-note-2,
   .pixel-twinkle-slow,
   .pixel-twinkle-offset,
+  .pixel-pet-walk,
   .splash-emblem-enter,
   .splash-sprout-hop,
   .splash-leaf-sway,
@@ -369,6 +392,8 @@ body.font-spacing-roomy {
 
 .no-scrollbar::-webkit-scrollbar {
   display: none;
+  width: 0;
+  height: 0;
 }
 
 .no-scrollbar {
@@ -376,5 +401,8 @@ body.font-spacing-roomy {
   scrollbar-width: none;
 }
 
-
-
+/* Interactive Study Room 16:9 full-screen stage: fills full viewport edge-to-edge on desktop & pannable full-height on portrait mobile */
+.study-room-stage {
+  width: max(100cqw, 177.7778cqh);
+  height: max(100cqh, 56.25cqw);
+}

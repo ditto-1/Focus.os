@@ -54,8 +54,14 @@ export const PixelPet: React.FC<PixelPetProps> = ({
   };
 
   // Speeches based on state & species
+  const hungrySpeeches = [
+    `"My tummy grumbled when you left Zen Mode early... finish a sprint so we can recover!"`,
+    `"I lost focus momentum (-EXP). Complete a task or feed me a treat to cheer me up!"`,
+  ];
   const speeches = isFocusActive
     ? speciesConfig.speeches.focusing
+    : pet.mood === 'hungry'
+    ? hungrySpeeches
     : pet.mood === 'sleeping' || pet.level === 0
     ? speciesConfig.speeches.sleeping
     : speciesConfig.speeches.idle;
@@ -115,6 +121,11 @@ export const PixelPet: React.FC<PixelPetProps> = ({
                   {isFocusActive && (
                     <span className="text-[9px] px-1 bg-[#F4A261] border border-[#2D3142] rounded-xs animate-pulse shrink-0">
                       FOCUS
+                    </span>
+                  )}
+                  {!isFocusActive && pet.mood === 'hungry' && (
+                    <span className="text-[9px] px-1 bg-[#FFF1F0] text-[#BA1A1A] border border-[#BA1A1A] rounded-xs shrink-0">
+                      HUNGRY
                     </span>
                   )}
                 </div>
@@ -275,7 +286,13 @@ export const PixelPet: React.FC<PixelPetProps> = ({
             </div>
 
             <div className="mt-1 font-mono text-[10px] uppercase font-bold text-[#2D3142] px-2 py-0.5 bg-[#FAF8F5] border border-[#2D3142] flex items-center gap-1">
-              <span>{isFocusActive ? '⚡ IN THE ZONE' : currentStage.title}</span>
+              <span>
+                {isFocusActive
+                  ? '⚡ IN THE ZONE'
+                  : pet.mood === 'hungry'
+                  ? '🥺 HUNGRY (LEFT ZEN EARLY)'
+                  : currentStage.title}
+              </span>
             </div>
 
             {/* Daily Streak target indicator widget */}

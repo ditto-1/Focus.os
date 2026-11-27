@@ -146,6 +146,21 @@ export function getMilestoneTimestamp(m: MilestoneDeadline): number {
   return new Date(y, (mo || 1) - 1, d || 1, hh, mm, hasTime ? 0 : 59).getTime();
 }
 
+/**
+ * Returns true once the current local time has passed the milestone's scheduled date and time
+ * (or end of day 23:59:59 if no specific time was given).
+ */
+export function isMilestonePast(m: MilestoneDeadline, nowMs: number = Date.now()): boolean {
+  return nowMs > getMilestoneTimestamp(m);
+}
+
+/**
+ * A milestone moves out of the active list into its dedicated archive once its date & time pass.
+ */
+export function isMilestoneArchived(m: MilestoneDeadline, nowMs: number = Date.now()): boolean {
+  return Boolean(m.archivedAt) || isMilestonePast(m, nowMs);
+}
+
 export const MILESTONE_KIND_META: Record<
   MilestoneKind,
   { label: string; shortLabel: string; badgeBg: string; badgeText: string }

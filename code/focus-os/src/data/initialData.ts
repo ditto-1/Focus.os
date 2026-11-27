@@ -118,33 +118,36 @@ export const INITIAL_ROUTINES: RoutineItem[] = [
   },
 ];
 
+
 export const CURATED_MUSIC_STATIONS: MusicStation[] = [
-  // Spotify Focus Stations
   {
     id: 'sp-lofi',
-    name: 'Lofi Girl - Beats to Relax / Study',
+    name: 'Lofi Beats',
     service: 'spotify',
     type: 'embed',
     embedSrc: 'https://open.spotify.com/embed/playlist/0vvXsWCC9xrXsKd4FyS8kM?utm_source=generator&theme=0',
     externalUrl: 'https://open.spotify.com/playlist/0vvXsWCC9xrXsKd4FyS8kM',
     spotifyUri: 'spotify:playlist:0vvXsWCC9xrXsKd4FyS8kM',
     entityType: 'Playlist',
-    curator: 'Lofi Girl · Spotify',
-    tag: 'LO-FI / BEATS',
+    isCustom: false,
+    curator: 'Spotify',
+    tag: 'SPOTIFY · LOFI',
   },
   {
     id: 'sp-deepfocus',
-    name: 'Deep Focus Instrumental',
+    name: 'Deep Focus',
     service: 'spotify',
     type: 'embed',
     embedSrc: 'https://open.spotify.com/embed/playlist/37i9dQZF1DWZeKCadgRdKQ?utm_source=generator&theme=0',
     externalUrl: 'https://open.spotify.com/playlist/37i9dQZF1DWZeKCadgRdKQ',
     spotifyUri: 'spotify:playlist:37i9dQZF1DWZeKCadgRdKQ',
     entityType: 'Playlist',
-    curator: 'Spotify Official',
-    tag: 'AMBIENT / FLOW',
+    isCustom: false,
+    curator: 'Spotify',
+    tag: 'SPOTIFY · DEEP FOCUS',
   },
 ];
+
 
 export const INITIAL_WEEK_ACTIVITY: DayActivity[] = [
   { date: 'Mon', minutesFocused: 45, questsCompleted: 3, level: 2 },

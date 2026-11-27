@@ -11,12 +11,12 @@ import { CartridgeMemoryScreen } from './components/CartridgeMemoryScreen';
 import { AuthScreen } from './components/AuthScreen';
 import { StartPage } from './components/StartPage';
 import { SettingsModal } from './components/SettingsModal';
-import { ScreenTab, TaskItem, RoutineItem, DayActivity, PetState, Subtask, AuthUser, FontSettings, FocusQuestConfig, ArchiveRetention, MilestoneDeadline, MilestoneKind, MusicDeckControlHandle, MusicDeckSnapshot } from './types';
+import { ScreenTab, TaskItem, RoutineItem, DayActivity, PetState, Subtask, AuthUser, FontSettings, FocusQuestConfig, ArchiveRetention, MilestoneDeadline, MilestoneKind, MusicDeckControlHandle, MusicDeckSnapshot, StudyRoomThemeId } from './types';
+import { isValidStudyRoomTheme, loadSavedStudyRoomTheme, saveStudyRoomTheme } from './data/studyRoomThemes';
 import {
   INITIAL_TASKS,
   INITIAL_ROUTINES,
   INITIAL_WEEK_ACTIVITY,
-  NEW_USER_INITIAL_TASKS,
   NEW_USER_ROUTINES,
   NEW_USER_WEEK_ACTIVITY,
 } from './data/initialData';
@@ -32,18 +32,12 @@ import { getCurrentPetStage } from './data/petEvolutions';
 import { calculateDailyStreak, recordStreakTargetMet, resetStreakStorage } from './utils/streak';
 import { ScheduleChangeEvent } from './types';
 import { createScheduleEvent } from './utils/adaptiveScheduler';
-import { authApi, dataApi, getStoredToken, setStoredToken, getStoredUser, setStoredUser } from './services/apiClient';
+import { getMilestoneTimestamp, isMilestonePast } from './utils/deadlines';
+import { applyZenEarlyExitPenalty, calculateZenPenaltyPreview } from './utils/zenCommitment';
+import { onAuthStateChanged } from 'firebase/auth';
+import { auth } from './lib/firebase';
+import { authApi, dataApi, setStoredToken, setStoredUser } from './services/apiClient';
 
-function scopeTasksForUser(list: TaskItem[], userId: string): TaskItem[] {
-  return list.map((t) => ({
-    ...t,
-    id: t.id.startsWith(`${userId}-`) ? t.id : `${userId}-${t.id}`,
-    subtasks: (t.subtasks || []).map((st) => ({
-      ...st,
-      id: st.id.startsWith(`${userId}-`) ? st.id : `${userId}-${st.id}`,
-    })),
-  }));
-}
 
 function scopeRoutinesForUser(list: RoutineItem[], userId: string): RoutineItem[] {
   return list.map((r) => ({
@@ -67,6 +61,7 @@ export default function App() {
     const saved = localStorage.getItem('cozy_pixel_archive_retention');
     return saved === 'month' ? 'month' : 'week';
   });
+  const [studyRoomTheme, setStudyRoomTheme] = useState<StudyRoomThemeId>(() => loadSavedStudyRoomTheme());
   const [evolutionToast, setEvolutionToast] = useState<{
     title: string;
     petName: string;
@@ -82,56 +77,128 @@ export default function App() {
   // Start Page & Authenticated User Portal state
   const [hasEnteredApp, setHasEnteredApp] = useState<boolean>(false);
   const [initialAuthMode, setInitialAuthMode] = useState<'login' | 'signup'>('login');
-  const [currentUser, setCurrentUser] = useState<AuthUser | null>(() => {
-    return getStoredUser();
-  });
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
+  const [isAuthReady, setIsAuthReady] = useState<boolean>(false);
 
   const [logoutNotice, setLogoutNotice] = useState<string | null>(null);
   const [breakdownError, setBreakdownError] = useState<string | null>(null);
+  const isCloudHydratedRef = useRef<boolean>(false);
   const skipNextTaskSyncRef = useRef<boolean>(false);
   const skipNextRoutineSyncRef = useRef<boolean>(false);
-  const skipNextCompanionSyncRef = useRef<boolean>(Boolean(getStoredUser() && getStoredToken()));
+  const skipNextCompanionSyncRef = useRef<boolean>(false);
+  const activeLoginUserIdRef = useRef<string | null>(null);
 
-  // Validate session token on server upon app initialization
-  useEffect(() => {
-    const token = getStoredToken();
-    if (token) {
-      authApi.verifySession().then(({ ok, user }) => {
-        if (ok && user) {
-          setCurrentUser(user);
-          // Sync persisted tasks from database
-          dataApi.fetchTasks().then((dbTasks) => {
-            if (dbTasks !== null) {
-              skipNextTaskSyncRef.current = true;
-              setTasks(dbTasks);
-              setActiveFocusTask((prev) =>
-                prev ? dbTasks.find((t) => t.id === prev.id && !t.completed) || null : null
-              );
-            }
-          });
-          dataApi.fetchRoutines().then((dbRoutines) => {
-            if (dbRoutines && dbRoutines.length > 0) {
-              skipNextRoutineSyncRef.current = true;
-              setRoutines(dbRoutines);
-            }
-          });
-          dataApi.fetchCompanionState().then((state) => {
-            if (state) {
-              skipNextCompanionSyncRef.current = true;
-              if (state.availableMinutes !== undefined) setAvailableMinutes(state.availableMinutes);
-              if (state.pet) setPet(state.pet);
-              if (state.activityLog) setActivityLog(state.activityLog);
-              if (state.scratchpad !== undefined) setScratchpad(state.scratchpad);
-              if (state.archiveRetention) setArchiveRetention(state.archiveRetention);
-              setMilestoneDeadlines(Array.isArray(state.milestoneDeadlines) ? state.milestoneDeadlines : []);
-            }
-          });
-        } else if (!ok && getStoredUser()) {
-          setCurrentUser(null);
-          setLogoutNotice('Your session has expired. Please sign in again.');
-        }
+  const hydrateUserWorkspace = async (user: AuthUser) => {
+    activeLoginUserIdRef.current = user.id;
+    isCloudHydratedRef.current = false;
+    setCurrentUser(user);
+
+    const [dbTasks, dbRoutines, dbState] = await Promise.all([
+      dataApi.fetchTasks(),
+      dataApi.fetchRoutines(),
+      dataApi.fetchCompanionState(),
+    ]);
+
+    if (activeLoginUserIdRef.current !== user.id) return;
+
+    if (dbTasks !== null) {
+      skipNextTaskSyncRef.current = true;
+      setTasks(dbTasks);
+      setActiveFocusTask(dbTasks.find((t) => !t.completed) || null);
+    }
+
+    if (dbRoutines && dbRoutines.length > 0) {
+      skipNextRoutineSyncRef.current = true;
+      setRoutines(dbRoutines);
+    } else if (dbRoutines !== null) {
+      const baseRoutines = scopeRoutinesForUser(NEW_USER_ROUTINES, user.id);
+      skipNextRoutineSyncRef.current = true;
+      setRoutines(baseRoutines);
+      await dataApi.syncRoutines(baseRoutines);
+    }
+
+    if (dbState) {
+      skipNextCompanionSyncRef.current = true;
+      if (dbState.availableMinutes !== undefined) setAvailableMinutes(dbState.availableMinutes);
+      if (dbState.pet) setPet(dbState.pet);
+      if (dbState.activityLog) setActivityLog(dbState.activityLog);
+      if (dbState.scratchpad !== undefined) setScratchpad(dbState.scratchpad);
+      if (dbState.archiveRetention) setArchiveRetention(dbState.archiveRetention);
+      if (dbState.studyRoomTheme && isValidStudyRoomTheme(dbState.studyRoomTheme)) {
+        setStudyRoomTheme(dbState.studyRoomTheme);
+      }
+      setMilestoneDeadlines(Array.isArray(dbState.milestoneDeadlines) ? dbState.milestoneDeadlines : []);
+    } else {
+      resetStreakStorage(user.id);
+      const freshPet: PetState = {
+        id: 'sprout',
+        name: 'Sprout',
+        level: 0,
+        exp: 0,
+        maxExp: 30,
+        mood: 'sleeping',
+        berriesAvailable: 0,
+        berriesFed: 0,
+        totalWorkExpEarned: 0,
+      };
+      const baseNote = `• Welcome to focus.os, ${user.name}!\n• Academic focus: ${user.studyMajor || 'Your studies'}\n• Daily Target: ${user.dailyGoalMinutes || 30} minutes\n• Fresh Level 0 Cartridge initialized with daily routines as your base. Add a task in Planner when ready!`;
+
+      skipNextCompanionSyncRef.current = true;
+      setPet(freshPet);
+      setActivityLog(NEW_USER_WEEK_ACTIVITY);
+      setArchiveRetention('week');
+      setStudyRoomTheme('cozy_loft');
+      setMilestoneDeadlines([]);
+      setScratchpad(baseNote);
+      localStorage.removeItem('cozy_pixel_milestones_v1');
+
+      await dataApi.saveCompanionState({
+        availableMinutes: 30,
+        pet: freshPet,
+        activityLog: NEW_USER_WEEK_ACTIVITY,
+        scratchpad: baseNote,
+        archiveRetention: 'week',
+        studyRoomTheme: 'cozy_loft',
+        milestoneDeadlines: [],
       });
     }
+
+    isCloudHydratedRef.current = true;
+  };
+
+  // Restore active session (Firebase Google ID token or HttpOnly password session cookie) on initialization
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
+      try {
+        if (firebaseUser) {
+          const idToken = await firebaseUser.getIdToken();
+          setStoredToken(idToken);
+        }
+
+        const { ok, user } = await authApi.verifySession();
+        if (ok && user) {
+          if (activeLoginUserIdRef.current !== user.id) {
+            await hydrateUserWorkspace(user);
+          }
+        } else {
+          activeLoginUserIdRef.current = null;
+          isCloudHydratedRef.current = false;
+          setStoredToken(null);
+          setStoredUser(null);
+          setCurrentUser(null);
+        }
+      } catch {
+        activeLoginUserIdRef.current = null;
+        isCloudHydratedRef.current = false;
+        setStoredToken(null);
+        setCurrentUser(null);
+      } finally {
+        setIsAuthReady(true);
+      }
+    });
+
+    return () => unsubscribe();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Audio settings
@@ -293,12 +360,42 @@ export default function App() {
   }, [archiveRetention]);
 
   useEffect(() => {
+    saveStudyRoomTheme(studyRoomTheme);
+  }, [studyRoomTheme]);
+
+  useEffect(() => {
     localStorage.setItem('cozy_pixel_milestones_v1', JSON.stringify(milestoneDeadlines));
   }, [milestoneDeadlines]);
 
+  // Automatically archive exams, lab evals & quizzes once their scheduled date & time passes
+  useEffect(() => {
+    const sweepPastMilestones = () => {
+      const nowMs = Date.now();
+      setMilestoneDeadlines((prev) => {
+        let changed = false;
+        const next = prev.map((m) => {
+          if (!m.archivedAt && isMilestonePast(m, nowMs)) {
+            changed = true;
+            return { ...m, archivedAt: getMilestoneTimestamp(m) };
+          }
+          return m;
+        });
+        return changed ? next : prev;
+      });
+    };
+
+    sweepPastMilestones();
+    const timer = window.setInterval(sweepPastMilestones, 15000);
+    window.addEventListener('focus', sweepPastMilestones);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', sweepPastMilestones);
+    };
+  }, [milestoneDeadlines.length]);
+
   // Synchronize tasks to persistent database whenever changed while logged in
   useEffect(() => {
-    if (currentUser && getStoredToken()) {
+    if (currentUser && isCloudHydratedRef.current) {
       if (skipNextTaskSyncRef.current) {
         skipNextTaskSyncRef.current = false;
         return;
@@ -309,7 +406,7 @@ export default function App() {
 
   // Synchronize routines to persistent database
   useEffect(() => {
-    if (currentUser && getStoredToken()) {
+    if (currentUser && isCloudHydratedRef.current) {
       if (skipNextRoutineSyncRef.current) {
         skipNextRoutineSyncRef.current = false;
         return;
@@ -320,7 +417,7 @@ export default function App() {
 
   // Synchronize companion data to persistent database
   useEffect(() => {
-    if (currentUser && getStoredToken()) {
+    if (currentUser && isCloudHydratedRef.current) {
       if (skipNextCompanionSyncRef.current) {
         skipNextCompanionSyncRef.current = false;
         return;
@@ -331,10 +428,11 @@ export default function App() {
         activityLog,
         scratchpad,
         archiveRetention,
+        studyRoomTheme,
         milestoneDeadlines,
       });
     }
-  }, [availableMinutes, pet, activityLog, scratchpad, archiveRetention, milestoneDeadlines, currentUser]);
+  }, [availableMinutes, pet, activityLog, scratchpad, archiveRetention, studyRoomTheme, milestoneDeadlines, currentUser]);
 
   // Ambient rain noise handler
   const handleToggleAmbient = () => {
@@ -1124,17 +1222,52 @@ export default function App() {
     time?: string;
     courseOrNote?: string;
   }) => {
-    const newMilestone: MilestoneDeadline = {
-      id: `ms-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    const nowMs = Date.now();
+    const draft: MilestoneDeadline = {
+      id: `ms-${nowMs}-${Math.random().toString(36).slice(2, 6)}`,
       title: params.title.trim(),
       kind: params.kind,
       date: params.date,
       time: params.time || undefined,
       courseOrNote: params.courseOrNote?.trim() || undefined,
       completed: false,
-      createdAt: Date.now(),
+      createdAt: nowMs,
     };
+    const newMilestone: MilestoneDeadline = isMilestonePast(draft, nowMs)
+      ? { ...draft, archivedAt: getMilestoneTimestamp(draft) }
+      : draft;
     setMilestoneDeadlines((prev) => [...prev, newMilestone]);
+  };
+
+  const handleUpdateMilestone = (
+    id: string,
+    updates: {
+      title: string;
+      kind: MilestoneKind;
+      date: string;
+      time?: string;
+      courseOrNote?: string;
+    }
+  ) => {
+    const nowMs = Date.now();
+    setMilestoneDeadlines((prev) =>
+      prev.map((m) => {
+        if (m.id !== id) return m;
+        const next: MilestoneDeadline = {
+          ...m,
+          title: updates.title.trim(),
+          kind: updates.kind,
+          date: updates.date,
+          time: updates.time || undefined,
+          courseOrNote: updates.courseOrNote?.trim() || undefined,
+        };
+        const past = isMilestonePast(next, nowMs);
+        return {
+          ...next,
+          archivedAt: past ? (m.archivedAt ?? getMilestoneTimestamp(next)) : undefined,
+        };
+      })
+    );
   };
 
   const handleToggleMilestone = (id: string) => {
@@ -1181,6 +1314,18 @@ export default function App() {
     });
   };
 
+  // Penalty when user leaves Zen Mode Study Room before completing their task or timer
+  const handleZenEarlyExitPenalty = () => {
+    const preview = calculateZenPenaltyPreview(pet);
+    const petName = pet.name;
+    setPet((prev) => applyZenEarlyExitPenalty(prev).nextPet);
+    return {
+      expLost: preview.expLost,
+      treatsLost: preview.treatsLost,
+      petName,
+    };
+  };
+
   // Reset data to defaults
   const handleResetData = () => {
     localStorage.clear();
@@ -1201,11 +1346,14 @@ export default function App() {
     });
     setScratchpad('• Take gentle breaths.\n• You do not have to do everything at once.');
     setMilestoneDeadlines([]);
+    setStudyRoomTheme('cozy_loft');
   };
 
   // User Authentication Handlers
   const handleLogout = async () => {
     const prevUserId = currentUser?.id;
+    activeLoginUserIdRef.current = null;
+    isCloudHydratedRef.current = false;
     try {
       await authApi.logout();
     } catch {
@@ -1221,7 +1369,7 @@ export default function App() {
     localStorage.removeItem('cozy_pixel_quest_checkpoints_v1');
     resetStreakStorage(prevUserId);
     setCurrentUser(null);
-    setLogoutNotice('Cartridge ejected safely! Your session has been revoked and progress stored in database.');
+    setLogoutNotice('Cartridge ejected safely! Your progress has been saved.');
     playMechanicalClick(soundEnabled);
   };
 
@@ -1235,103 +1383,11 @@ export default function App() {
     setIsTimerRunning(false);
 
     if (isNewUser) {
-      // Brand new account: strictly 0 progress everywhere except starter routines as a base
-      localStorage.removeItem('cozy_pixel_quest_checkpoints_v1');
-      localStorage.removeItem('cozy_pixel_milestones_v1');
+      activeLoginUserIdRef.current = user.id;
+      isCloudHydratedRef.current = false;
       resetStreakStorage(user.id);
 
-      const zeroPet: PetState = {
-        id: 'sprout',
-        name: 'Sprout',
-        level: 0,
-        exp: 0,
-        maxExp: 30,
-        mood: 'sleeping',
-        berriesAvailable: 0,
-        berriesFed: 0,
-        totalWorkExpEarned: 0,
-      };
       const baseRoutines = scopeRoutinesForUser(NEW_USER_ROUTINES, user.id);
-      const welcomeNote = `• Welcome to focus.os, ${user.name}!\n• Academic focus: ${user.studyMajor || 'Your studies'}\n• Daily Target: ${user.dailyGoalMinutes || 30} minutes\n• Fresh Level 0 Cartridge initialized with daily routines as your base. Add a task in Planner when ready!`;
-
-      skipNextTaskSyncRef.current = true;
-      skipNextRoutineSyncRef.current = true;
-      skipNextCompanionSyncRef.current = true;
-
-      setTasks([]);
-      setActiveFocusTask(null);
-      setRoutines(baseRoutines);
-      setAvailableMinutes(30);
-      setArchiveRetention('week');
-      setMilestoneDeadlines([]);
-      setPet(zeroPet);
-      setActivityLog(NEW_USER_WEEK_ACTIVITY);
-      setScratchpad(welcomeNote);
-      setCurrentUser(user);
-
-      await Promise.all([
-        dataApi.syncTasks([]),
-        dataApi.syncRoutines(baseRoutines),
-        dataApi.saveCompanionState({
-          availableMinutes: 30,
-          pet: zeroPet,
-          activityLog: NEW_USER_WEEK_ACTIVITY,
-          scratchpad: welcomeNote,
-          archiveRetention: 'week',
-          milestoneDeadlines: [],
-        }),
-      ]);
-
-      setCurrentTab('whatnow');
-      return;
-    }
-
-    skipNextCompanionSyncRef.current = true;
-    setCurrentUser(user);
-
-    // Fetch existing persisted tasks from SQLite database for returning / demo users
-    const [dbTasks, dbRoutines, dbState] = await Promise.all([
-      dataApi.fetchTasks(),
-      dataApi.fetchRoutines(),
-      dataApi.fetchCompanionState(),
-    ]);
-
-    if (dbTasks && dbTasks.length > 0) {
-      skipNextTaskSyncRef.current = true;
-      setTasks(dbTasks);
-      setActiveFocusTask(dbTasks.find((t) => !t.completed) || null);
-    } else if (user.id === 'usr-demo-0' || user.username === 'student') {
-      const starterTasks = scopeTasksForUser(NEW_USER_INITIAL_TASKS, user.id);
-      setTasks(starterTasks);
-      setActiveFocusTask(starterTasks.find((t) => !t.completed) || null);
-    } else if (dbTasks !== null) {
-      skipNextTaskSyncRef.current = true;
-      setTasks([]);
-      setActiveFocusTask(null);
-    } else {
-      const starterTasks = scopeTasksForUser(INITIAL_TASKS, user.id);
-      setTasks(starterTasks);
-      setActiveFocusTask(starterTasks.find((t) => !t.completed) || null);
-    }
-
-    if (dbRoutines && dbRoutines.length > 0) {
-      skipNextRoutineSyncRef.current = true;
-      setRoutines(dbRoutines);
-    } else {
-      setRoutines(scopeRoutinesForUser(NEW_USER_ROUTINES, user.id));
-    }
-
-    if (dbState) {
-      skipNextCompanionSyncRef.current = true;
-      if (dbState.availableMinutes !== undefined) setAvailableMinutes(dbState.availableMinutes);
-      if (dbState.pet) setPet(dbState.pet);
-      if (dbState.activityLog) setActivityLog(dbState.activityLog);
-      if (dbState.scratchpad !== undefined) setScratchpad(dbState.scratchpad);
-      if (dbState.archiveRetention) setArchiveRetention(dbState.archiveRetention);
-      setMilestoneDeadlines(Array.isArray(dbState.milestoneDeadlines) ? dbState.milestoneDeadlines : []);
-    } else {
-      skipNextCompanionSyncRef.current = true;
-      resetStreakStorage(user.id);
       const freshPet: PetState = {
         id: 'sprout',
         name: 'Sprout',
@@ -1343,21 +1399,41 @@ export default function App() {
         berriesFed: 0,
         totalWorkExpEarned: 0,
       };
+      const baseNote = `• Welcome to focus.os, ${user.name}!\n• Academic focus: ${user.studyMajor || 'Your studies'}\n• Daily Target: ${user.dailyGoalMinutes || 30} minutes\n• Fresh Level 0 Cartridge initialized with daily routines as your base. Add a task in Planner when ready!`;
+
+      skipNextTaskSyncRef.current = true;
+      skipNextRoutineSyncRef.current = true;
+      skipNextCompanionSyncRef.current = true;
+
+      setCurrentUser(user);
+      setTasks([]);
+      setActiveFocusTask(null);
+      setRoutines(baseRoutines);
+      setAvailableMinutes(30);
       setPet(freshPet);
       setActivityLog(NEW_USER_WEEK_ACTIVITY);
       setArchiveRetention('week');
+      setStudyRoomTheme('cozy_loft');
       setMilestoneDeadlines([]);
-      localStorage.removeItem('cozy_pixel_milestones_v1');
-      const baseNote = `• Welcome to focus.os, ${user.name}!\n• Academic focus: ${user.studyMajor || 'Your studies'}\n• Daily Target: ${user.dailyGoalMinutes || 30} minutes\n• Level 0 Cartridge initialized.`;
       setScratchpad(baseNote);
-      dataApi.saveCompanionState({
-        availableMinutes: 30,
-        pet: freshPet,
-        activityLog: NEW_USER_WEEK_ACTIVITY,
-        scratchpad: baseNote,
-        archiveRetention: 'week',
-        milestoneDeadlines: [],
-      });
+      localStorage.removeItem('cozy_pixel_milestones_v1');
+
+      await Promise.all([
+        dataApi.syncTasks([]),
+        dataApi.syncRoutines(baseRoutines),
+        dataApi.saveCompanionState({
+          availableMinutes: 30,
+          pet: freshPet,
+          activityLog: NEW_USER_WEEK_ACTIVITY,
+          scratchpad: baseNote,
+          archiveRetention: 'week',
+          studyRoomTheme: 'cozy_loft',
+          milestoneDeadlines: [],
+        }),
+      ]);
+      isCloudHydratedRef.current = true;
+    } else if (activeLoginUserIdRef.current !== user.id || !isCloudHydratedRef.current) {
+      await hydrateUserWorkspace(user);
     }
 
     setCurrentTab('whatnow');
@@ -1376,7 +1452,15 @@ export default function App() {
     );
   }
 
-  // If user is not authenticated, show standalone Login/Signup page
+  if (!isAuthReady) {
+    return (
+      <div className="min-h-screen bg-[#FAF8F5] text-[#2D3142] flex items-center justify-center p-6 font-mono text-xs font-bold">
+        Opening your cartridge...
+      </div>
+    );
+  }
+
+  // If user is not authenticated, show standalone Login page
   if (!currentUser) {
     return (
       <div className="min-h-screen bg-[#FAF8F5] text-[#2D3142] flex flex-col font-sans selection:bg-[#B4C5E4]">
@@ -1497,7 +1581,7 @@ export default function App() {
         )}
 
         {/* Console Main Body Area */}
-        <main className={`flex-1 max-w-5xl w-full mx-auto px-2.5 sm:px-6 py-2.5 sm:py-4 flex flex-col space-y-3 sm:space-y-4 ${hideChromeForZen ? 'pb-6 justify-center' : 'pb-28 md:pb-8'}`}>
+        <main className={`flex-1 max-w-4xl w-full mx-auto px-2.5 sm:px-6 py-2.5 sm:py-4 flex flex-col space-y-3 sm:space-y-4 ${hideChromeForZen ? 'pb-6 justify-center' : 'pb-28 md:pb-8'}`}>
           {/* Navigation Tabs (hidden during active Quest Zen Mode) */}
           {!hideChromeForZen && (
             <NavigationTabs
@@ -1562,8 +1646,11 @@ export default function App() {
                 onInterruptTask={handleInterruptTask}
                 onRecordPartialFocus={recordFocusedMinutes}
                 onZenModeChange={setIsQuestZenMode}
+                onZenEarlyExitPenalty={handleZenEarlyExitPenalty}
                 musicDeck={musicDeckSnapshot}
                 musicControlRef={musicControlRef}
+                roomTheme={studyRoomTheme}
+                onChangeRoomTheme={setStudyRoomTheme}
               />
             </div>
 
@@ -1583,6 +1670,7 @@ export default function App() {
                 lastScheduleEvent={lastScheduleEvent}
                 milestones={milestoneDeadlines}
                 onAddMilestone={handleAddMilestone}
+                onUpdateMilestone={handleUpdateMilestone}
                 onToggleMilestone={handleToggleMilestone}
                 onDeleteMilestone={handleDeleteMilestone}
                 soundEnabled={soundEnabled}
@@ -1624,12 +1712,12 @@ export default function App() {
               />
             )}
 
-            {/* Screen 5: Vinyl Music Deck (kept mounted offscreen when inactive so music never stops across tabs) */}
+            {/* Screen 5: Vinyl Music Deck (kept mounted offscreen with full dimensions when inactive so Spotify iframe never glitches or stops across tabs) */}
             <div
               className={
                 currentTab === 'music'
                   ? 'block'
-                  : 'fixed -left-[9999px] top-0 w-[360px] h-[1px] overflow-hidden opacity-0 pointer-events-none'
+                  : 'fixed -left-[9999px] top-0 w-[440px] h-[360px] pointer-events-none'
               }
               aria-hidden={currentTab !== 'music'}
             >
@@ -1644,6 +1732,8 @@ export default function App() {
                 onToggleAmbient={handleToggleAmbient}
                 deckRef={musicControlRef}
                 onDeckSnapshotChange={setMusicDeckSnapshot}
+                roomTheme={studyRoomTheme}
+                onChangeRoomTheme={setStudyRoomTheme}
               />
             </div>
 

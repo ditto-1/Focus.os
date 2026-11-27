@@ -143,7 +143,7 @@ export const NavigationTabs: React.FC<NavigationTabsProps> = ({
       {/* ========================================================================= */}
       {/* 1. DESKTOP NAVIGATION BAR (Top of workspace on md and up, in normal flow) */}
       {/* ========================================================================= */}
-      <nav aria-label="Desktop Navigation" className="hidden md:block w-full max-w-5xl mx-auto select-none">
+      <nav aria-label="Desktop Navigation" className="hidden md:block w-full max-w-4xl mx-auto select-none">
         <div className="grid grid-cols-6 gap-2 p-1.5 bg-[#FAF8F5] border-2 border-[#2D3142] pixel-shadow rounded-xl">
           {desktopTabs.map((tab, idx) => {
             const isActive = currentTab === tab.id;

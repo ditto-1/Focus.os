@@ -821,38 +821,44 @@ export const PET_SPECIES_CONFIGS: Record<PetSpecies, PetSpeciesConfig> = {
         title: 'Marshmallow Wisp',
         name: 'Little Mochi',
         badge: 'STAGE 1 • WISP',
-        description: 'A soft floating ghost puff with pink blush cheeks that sways gently as you work.',
+        description: 'A plump, squishy marshmallow puff with rosy blush cheeks that sways calmly as you work.',
         renderSprite: ({ isFocusActive, mood }) => (
           <svg viewBox="0 0 24 24" className="w-16 h-16 sm:w-20 sm:h-20 filter drop-shadow-[2px_2px_0px_#2D3142]" style={{ shapeRendering: 'crispEdges' }}>
-            <rect x="8" y="5" width="8" height="12" fill="#D8B4E2" />
-            <rect x="9" y="4" width="6" height="2" fill="#D8B4E2" />
-            <rect x="6" y="12" width="2" height="2" fill="#F8C390" />
-            <rect x="16" y="12" width="2" height="2" fill="#F8C390" />
-            <rect x="11" y="2" width="2" height="2" fill="#F4A261" />
-            {isFocusActive ? (
+            {/* Plump rounded mochi body */}
+            <rect x="9" y="6" width="6" height="1" fill="#D8B4E2" />
+            <rect x="7" y="7" width="10" height="2" fill="#D8B4E2" />
+            <rect x="6" y="9" width="12" height="7" fill="#D8B4E2" />
+            <rect x="7" y="16" width="10" height="2" fill="#D8B4E2" />
+            <rect x="9" y="18" width="6" height="1" fill="#D8B4E2" />
+            {/* Soft cream marshmallow center */}
+            <rect x="9" y="7" width="6" height="1" fill="#FAF0FC" />
+            <rect x="7" y="8" width="10" height="7" fill="#FAF0FC" />
+            <rect x="8" y="15" width="8" height="2" fill="#FAF0FC" />
+            {/* Tiny mochi shine */}
+            <rect x="9" y="8" width="2" height="1" fill="#FFFFFF" />
+            {/* Rosy blush cheeks */}
+            <rect x="7" y="13" width="2" height="1" fill="#F8C390" />
+            <rect x="15" y="13" width="2" height="1" fill="#F8C390" />
+            {/* Simple cute eyes */}
+            {mood === 'sleeping' ? (
               <>
-                <rect x="9" y="9" width="2" height="2" fill="#2D3142" />
-                <rect x="13" y="9" width="2" height="2" fill="#2D3142" />
-                <rect x="9" y="9" width="1" height="1" fill="#FFFFFF" />
-                <rect x="13" y="9" width="1" height="1" fill="#FFFFFF" />
-              </>
-            ) : mood === 'sleeping' ? (
-              <>
-                <rect x="9" y="10" width="2" height="1" fill="#2D3142" />
-                <rect x="13" y="10" width="2" height="1" fill="#2D3142" />
+                <rect x="9" y="12" width="2" height="1" fill="#2D3142" />
+                <rect x="13" y="12" width="2" height="1" fill="#2D3142" />
               </>
             ) : (
               <>
-                <rect x="9" y="9" width="2" height="2" fill="#2D3142" />
-                <rect x="13" y="9" width="2" height="2" fill="#2D3142" />
-                <rect x="9" y="9" width="1" height="1" fill="#FFFFFF" />
-                <rect x="13" y="9" width="1" height="1" fill="#FFFFFF" />
+                <rect x="9" y="11" width="2" height="2" fill="#2D3142" />
+                <rect x="13" y="11" width="2" height="2" fill="#2D3142" />
+                <rect x="9" y="11" width="1" height="1" fill="#FFFFFF" />
+                <rect x="13" y="11" width="1" height="1" fill="#FFFFFF" />
               </>
             )}
-            <rect x="11" y="12" width="2" height="1" fill="#7B2CBF" />
-            <rect x="7" y="17" width="2" height="2" fill="#D8B4E2" />
-            <rect x="11" y="17" width="2" height="2" fill="#D8B4E2" />
-            <rect x="15" y="17" width="2" height="2" fill="#D8B4E2" />
+            {/* Gentle smile */}
+            <rect x="11" y="14" width="2" height="1" fill="#7B2CBF" />
+            {/* Tiny focus sparkle above when active */}
+            {isFocusActive && (
+              <rect x="11" y="3" width="2" height="2" fill="#FFE49E" />
+            )}
           </svg>
         ),
       },
@@ -862,21 +868,46 @@ export const PET_SPECIES_CONFIGS: Record<PetSpecies, PetSpeciesConfig> = {
         title: 'Polter-Cat',
         name: 'Spectral Kitten',
         badge: 'STAGE 2 • JUVENILE',
-        description: 'Mochi has sprouted spectral cat ears, a starry floating tail, and playful mischievous eyes!',
-        renderSprite: () => (
+        description: 'Mochi has sprouted cute cat ears, a curled tail, and sweet expressive eyes!',
+        renderSprite: ({ mood }) => (
           <svg viewBox="0 0 24 24" className="w-16 h-16 sm:w-20 sm:h-20 filter drop-shadow-[2px_2px_0px_#2D3142]" style={{ shapeRendering: 'crispEdges' }}>
-            <rect x="6" y="2" width="3" height="4" fill="#D8B4E2" />
-            <rect x="15" y="2" width="3" height="4" fill="#D8B4E2" />
-            <rect x="6" y="5" width="12" height="12" fill="#D8B4E2" />
-            <rect x="8" y="8" width="8" height="7" fill="#FAF0FC" />
-            <rect x="8" y="8" width="2" height="2" fill="#7B2CBF" />
-            <rect x="14" y="8" width="2" height="2" fill="#7B2CBF" />
-            <rect x="11" y="11" width="2" height="1" fill="#F4A261" />
-            <rect x="18" y="11" width="4" height="4" fill="#D8B4E2" />
-            <rect x="20" y="9" width="3" height="3" fill="#F4A261" />
-            <rect x="7" y="17" width="2" height="2" fill="#D8B4E2" />
-            <rect x="11" y="17" width="2" height="2" fill="#D8B4E2" />
-            <rect x="15" y="17" width="2" height="2" fill="#D8B4E2" />
+            {/* Clean cat ears */}
+            <rect x="7" y="4" width="2" height="2" fill="#D8B4E2" />
+            <rect x="7" y="5" width="3" height="2" fill="#D8B4E2" />
+            <rect x="8" y="6" width="1" height="1" fill="#F8C390" />
+            <rect x="15" y="4" width="2" height="2" fill="#D8B4E2" />
+            <rect x="14" y="5" width="3" height="2" fill="#D8B4E2" />
+            <rect x="15" y="6" width="1" height="1" fill="#F8C390" />
+            {/* Rounded body */}
+            <rect x="7" y="7" width="10" height="1" fill="#D8B4E2" />
+            <rect x="6" y="8" width="12" height="9" fill="#D8B4E2" />
+            <rect x="7" y="17" width="10" height="1" fill="#D8B4E2" />
+            <rect x="7" y="8" width="10" height="8" fill="#FAF0FC" />
+            {/* Simple curved tail */}
+            <rect x="18" y="14" width="2" height="2" fill="#D8B4E2" />
+            <rect x="19" y="12" width="2" height="2" fill="#D8B4E2" />
+            {/* Cheeks */}
+            <rect x="7" y="13" width="2" height="1" fill="#F8C390" />
+            <rect x="15" y="13" width="2" height="1" fill="#F8C390" />
+            {/* Simple cute eyes */}
+            {mood === 'sleeping' ? (
+              <>
+                <rect x="9" y="12" width="2" height="1" fill="#2D3142" />
+                <rect x="13" y="12" width="2" height="1" fill="#2D3142" />
+              </>
+            ) : (
+              <>
+                <rect x="9" y="11" width="2" height="2" fill="#2D3142" />
+                <rect x="13" y="11" width="2" height="2" fill="#2D3142" />
+                <rect x="9" y="11" width="1" height="1" fill="#FFFFFF" />
+                <rect x="13" y="11" width="1" height="1" fill="#FFFFFF" />
+              </>
+            )}
+            {/* Smile */}
+            <rect x="11" y="14" width="2" height="1" fill="#7B2CBF" />
+            {/* Cute stubby paws */}
+            <rect x="8" y="18" width="2" height="2" fill="#9B5DE5" />
+            <rect x="14" y="18" width="2" height="2" fill="#9B5DE5" />
           </svg>
         ),
       },
@@ -886,18 +917,50 @@ export const PET_SPECIES_CONFIGS: Record<PetSpecies, PetSpeciesConfig> = {
         title: 'Astral Specter',
         name: 'Cosmic Familiar',
         badge: 'STAGE 3 • EVOLVED',
-        description: 'Floating stardust mantle, orbiting crescent moons, and ethereal twilight luminescence.',
-        renderSprite: () => (
+        description: 'A dreamy pastel spirit kitty with gentle cloud wings and a warm star charm.',
+        renderSprite: ({ mood }) => (
           <svg viewBox="0 0 24 24" className="w-16 h-16 sm:w-20 sm:h-20 filter drop-shadow-[2px_2px_0px_#2D3142]" style={{ shapeRendering: 'crispEdges' }}>
-            <rect x="9" y="1" width="6" height="2" fill="#F4A261" />
-            <rect x="2" y="6" width="4" height="7" fill="#D8B4E2" />
-            <rect x="18" y="6" width="4" height="7" fill="#D8B4E2" />
-            <rect x="5" y="4" width="14" height="13" fill="#7B2CBF" />
-            <rect x="7" y="6" width="10" height="9" fill="#D8B4E2" />
-            <rect x="8" y="8" width="2" height="2" fill="#FAF0FC" />
-            <rect x="14" y="8" width="2" height="2" fill="#FAF0FC" />
-            <rect x="11" y="11" width="2" height="2" fill="#F4A261" />
-            <rect x="6" y="18" width="12" height="3" fill="#7B2CBF" />
+            {/* Simple floating cloud wings */}
+            <rect x="2" y="10" width="4" height="5" fill="#FAF0FC" />
+            <rect x="3" y="9" width="3" height="1" fill="#D8B4E2" />
+            <rect x="18" y="10" width="4" height="5" fill="#FAF0FC" />
+            <rect x="18" y="9" width="3" height="1" fill="#D8B4E2" />
+            {/* Cat ears */}
+            <rect x="6" y="3" width="2" height="3" fill="#D8B4E2" />
+            <rect x="7" y="4" width="2" height="3" fill="#D8B4E2" />
+            <rect x="7" y="5" width="1" height="2" fill="#F8C390" />
+            <rect x="16" y="3" width="2" height="3" fill="#D8B4E2" />
+            <rect x="15" y="4" width="2" height="3" fill="#D8B4E2" />
+            <rect x="16" y="5" width="1" height="2" fill="#F8C390" />
+            {/* Plump rounded body */}
+            <rect x="6" y="6" width="12" height="12" fill="#D8B4E2" />
+            <rect x="7" y="7" width="10" height="10" fill="#FAF0FC" />
+            {/* Forehead star charm */}
+            <rect x="11" y="7" width="2" height="2" fill="#F4A261" />
+            {/* Rosy blush */}
+            <rect x="7" y="12" width="2" height="1" fill="#F8C390" />
+            <rect x="15" y="12" width="2" height="1" fill="#F8C390" />
+            {/* Clean expressive eyes */}
+            {mood === 'sleeping' ? (
+              <>
+                <rect x="8" y="11" width="3" height="1" fill="#2D3142" />
+                <rect x="13" y="11" width="3" height="1" fill="#2D3142" />
+              </>
+            ) : (
+              <>
+                <rect x="8" y="10" width="2" height="2" fill="#2D3142" />
+                <rect x="14" y="10" width="2" height="2" fill="#2D3142" />
+                <rect x="8" y="10" width="1" height="1" fill="#FFFFFF" />
+                <rect x="14" y="10" width="1" height="1" fill="#FFFFFF" />
+              </>
+            )}
+            {/* Smile & collar charm */}
+            <rect x="11" y="13" width="2" height="1" fill="#7B2CBF" />
+            <rect x="9" y="15" width="6" height="2" fill="#9B5DE5" />
+            <rect x="11" y="15" width="2" height="2" fill="#FFE49E" />
+            {/* Rounded paws */}
+            <rect x="8" y="18" width="2" height="2" fill="#7B2CBF" />
+            <rect x="14" y="18" width="2" height="2" fill="#7B2CBF" />
           </svg>
         ),
       },
@@ -907,19 +970,53 @@ export const PET_SPECIES_CONFIGS: Record<PetSpecies, PetSpeciesConfig> = {
         title: 'Star Sovereign Deity',
         name: 'Celestial Sovereign',
         badge: 'STAGE 4 • ASCENDED',
-        description: 'A majestic radiant cosmic spirit crowned with supernova stars, watching over your accomplishments.',
-        renderSprite: () => (
+        description: 'A serene celestial kitty guardian crowned with a golden halo and soft starry wings.',
+        renderSprite: ({ mood }) => (
           <svg viewBox="0 0 24 24" className="w-16 h-16 sm:w-20 sm:h-20 filter drop-shadow-[2px_2px_0px_#2D3142]" style={{ shapeRendering: 'crispEdges' }}>
-            <rect x="7" y="0" width="10" height="2" fill="#F4A261" />
-            <rect x="1" y="6" width="5" height="10" fill="#D8B4E2" />
-            <rect x="18" y="6" width="5" height="10" fill="#D8B4E2" />
-            <rect x="5" y="4" width="14" height="14" fill="#7B2CBF" />
-            <rect x="7" y="6" width="10" height="10" fill="#D8B4E2" />
-            <rect x="9" y="9" width="6" height="6" fill="#FAF0FC" />
-            <rect x="8" y="8" width="2" height="2" fill="#F4A261" />
-            <rect x="14" y="8" width="2" height="2" fill="#F4A261" />
-            <rect x="11" y="7" width="2" height="2" fill="#FFFFFF" />
-            <rect x="6" y="19" width="12" height="3" fill="#7B2CBF" />
+            {/* Clean golden halo */}
+            <rect x="9" y="1" width="6" height="1" fill="#F4A261" />
+            <rect x="11" y="1" width="2" height="1" fill="#FFFFFF" />
+            {/* Soft sky wings */}
+            <rect x="2" y="9" width="4" height="6" fill="#CADBFB" />
+            <rect x="3" y="10" width="3" height="4" fill="#FAF0FC" />
+            <rect x="18" y="9" width="4" height="6" fill="#CADBFB" />
+            <rect x="18" y="10" width="3" height="4" fill="#FAF0FC" />
+            {/* Cat ears */}
+            <rect x="6" y="3" width="2" height="3" fill="#D8B4E2" />
+            <rect x="7" y="4" width="2" height="3" fill="#D8B4E2" />
+            <rect x="7" y="5" width="1" height="2" fill="#F8C390" />
+            <rect x="16" y="3" width="2" height="3" fill="#D8B4E2" />
+            <rect x="15" y="4" width="2" height="3" fill="#D8B4E2" />
+            <rect x="16" y="5" width="1" height="2" fill="#F8C390" />
+            {/* Plump rounded body */}
+            <rect x="6" y="6" width="12" height="12" fill="#D8B4E2" />
+            <rect x="7" y="7" width="10" height="10" fill="#FAF0FC" />
+            {/* Forehead golden crescent */}
+            <rect x="11" y="7" width="2" height="2" fill="#F4A261" />
+            {/* Rosy blush */}
+            <rect x="7" y="12" width="2" height="1" fill="#F8C390" />
+            <rect x="15" y="12" width="2" height="1" fill="#F8C390" />
+            {/* Simple kind eyes */}
+            {mood === 'sleeping' ? (
+              <>
+                <rect x="8" y="11" width="3" height="1" fill="#2D3142" />
+                <rect x="13" y="11" width="3" height="1" fill="#2D3142" />
+              </>
+            ) : (
+              <>
+                <rect x="8" y="10" width="2" height="2" fill="#2D3142" />
+                <rect x="14" y="10" width="2" height="2" fill="#2D3142" />
+                <rect x="8" y="10" width="1" height="1" fill="#FFFFFF" />
+                <rect x="14" y="10" width="1" height="1" fill="#FFFFFF" />
+              </>
+            )}
+            {/* Sweet smile & starry sash */}
+            <rect x="11" y="13" width="2" height="1" fill="#7B2CBF" />
+            <rect x="8" y="15" width="8" height="3" fill="#9B5DE5" />
+            <rect x="11" y="15" width="2" height="2" fill="#FFE49E" />
+            {/* Rounded paws */}
+            <rect x="8" y="18" width="2" height="2" fill="#7B2CBF" />
+            <rect x="14" y="18" width="2" height="2" fill="#7B2CBF" />
           </svg>
         ),
       },

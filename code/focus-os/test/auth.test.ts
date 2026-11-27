@@ -10,6 +10,7 @@ import {
   validateUsernameFormat,
   DatabaseService,
 } from '../server/db';
+import { validateEmailFormat, verifyEmailDomainExists } from '../server/emailValidation';
 
 async function runAuthSecurityTests() {
   console.log('🧪 Starting FOCUS.OS Comprehensive Authentication Security Audit Test Suite...\n');
@@ -73,7 +74,7 @@ async function runAuthSecurityTests() {
   console.log('Test 5: Password minimum length (8 characters) & validation bounds');
   const shortPassResult = validateRegistrationInput({
     username: 'validuser',
-    email: 'valid@focus.test',
+    email: 'valid@gmail.com',
     password: 'short77',
     name: 'Valid Name',
   });
@@ -82,7 +83,7 @@ async function runAuthSecurityTests() {
 
   const validPassResult = validateRegistrationInput({
     username: 'validuser',
-    email: 'valid@focus.test',
+    email: 'valid@gmail.com',
     password: 'Valid8Ch',
     name: 'Valid Name',
   });
@@ -232,8 +233,41 @@ async function runAuthSecurityTests() {
 
   console.log('  ✅ PASS: Database-level uniqueness constraints and availability checks prevent duplicate registrations');
 
+  // =========================================================================
+  // Test 9: Strict email validation, disposable/typo checks, and DNS MX check
+  // =========================================================================
+  console.log('Test 9: Strict email format, placeholder/disposable blocking, typo hint, and DNS MX verification');
+  assert.strictEqual(validateEmailFormat('').valid, false, 'Empty email must fail');
+  assert.strictEqual(validateEmailFormat('not-an-email').valid, false, 'Missing @ must fail');
+  assert.strictEqual(validateEmailFormat('a..b@gmail.com').valid, false, 'Double dots must fail');
+  assert.strictEqual(validateEmailFormat('user@mailinator.com').valid, false, 'Disposable email domain must fail');
+  assert.strictEqual(validateEmailFormat('user@example.com').valid, false, 'Placeholder example.com domain must fail');
+  assert.strictEqual(validateEmailFormat('user@study.local').valid, false, 'Reserved .local TLD must fail');
+
+  const typoRes = validateEmailFormat('alex@gamil.com');
+  assert.strictEqual(typoRes.valid, false, 'Common typo domain must be flagged');
+  assert.strictEqual(typoRes.suggestion, 'alex@gmail.com', 'Typo check must suggest gmail.com');
+
+  const regBadEmail = validateRegistrationInput({
+    username: 'validuser2',
+    email: 'fake@mailinator.com',
+    password: 'ValidPassword123',
+    name: 'Valid User',
+  });
+  assert.strictEqual(regBadEmail.valid, false, 'Registration validation must reject disposable email domains');
+  assert.ok(regBadEmail.errors.email);
+
+  const realDomainRes = await verifyEmailDomainExists('student@gmail.com');
+  assert.strictEqual(realDomainRes.valid, true, 'Real mail-receiving domain (gmail.com) must pass');
+
+  const fakeDomainRes = await verifyEmailDomainExists('user@definitely-not-a-real-domain-xyz98765.com');
+  if (fakeDomainRes.dnsVerified) {
+    assert.strictEqual(fakeDomainRes.valid, false, 'Non-existent domain must fail DNS MX check');
+  }
+  console.log('  ✅ PASS: Strict email syntax, disposable/placeholder rejection, typo hints, and DNS MX checks verified');
+
   console.log('\n=================================================================');
-  console.log('All 8 Authentication & Authorization Security Tests Passed!');
+  console.log('All 9 Authentication & Authorization Security Tests Passed!');
   console.log('=================================================================\n');
 }
 

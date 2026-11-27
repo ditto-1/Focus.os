@@ -86,6 +86,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [archiveSearch, setArchiveSearch] = useState<string>('');
   const [spotifyStatus, setSpotifyStatus] = useState<SpotifyStatusResponse | null>(null);
   const [isSpotifyModalOpen, setIsSpotifyModalOpen] = useState<boolean>(false);
+  const latestCustomStagesRef = React.useRef(pet.customSpriteStages || {});
+  latestCustomStagesRef.current = pet.customSpriteStages || {};
 
   // Sync initialTab when modal opens
   useEffect(() => {
@@ -562,12 +564,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <CustomPetStudio
                   customSpriteStages={pet.customSpriteStages}
                   onSaveStageArt={(stage, dataUrl) => {
-                    const currentStages = pet.customSpriteStages || {};
+                    const nextStages = {
+                      ...latestCustomStagesRef.current,
+                      [`stage${stage}`]: dataUrl,
+                    };
+                    latestCustomStagesRef.current = nextStages;
                     onUpdatePet({
-                      customSpriteStages: {
-                        ...currentStages,
-                        [`stage${stage}`]: dataUrl,
-                      },
+                      customSpriteStages: nextStages,
                     });
                   }}
                   soundEnabled={soundEnabled}

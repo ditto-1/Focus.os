@@ -27,7 +27,7 @@ export const ConsoleHeader: React.FC<ConsoleHeaderProps> = ({
   return (
     <header className="w-full bg-[#FAF8F5] border-b-2 border-[#2D3142] pb-2 sm:pb-3 pt-2 px-2.5 sm:px-6 select-none overflow-hidden">
       {/* Handheld top status bar */}
-      <div className="flex items-center justify-between gap-1 sm:gap-2 max-w-5xl mx-auto w-full">
+      <div className="flex items-center justify-between gap-1 sm:gap-2 max-w-4xl mx-auto w-full">
         {/* Console brand logo & model */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <div className="w-3 h-3 bg-[#7FB685] border border-[#2D3142] pixel-shadow-sm flex items-center justify-center">

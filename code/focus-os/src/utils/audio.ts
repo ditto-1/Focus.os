@@ -6,12 +6,17 @@
 let audioCtx: AudioContext | null = null;
 let ambientRainSource: AudioBufferSourceNode | null = null;
 let ambientRainGain: GainNode | null = null;
+let ambientRainBedGain: GainNode | null = null;
 let ambientRainFilterLow: BiquadFilterNode | null = null;
 let ambientRainFilterHigh: BiquadFilterNode | null = null;
-let ambientRainDropletTimer: NodeJS.Timeout | null = null;
-let ambientRainCleanupTimer: NodeJS.Timeout | null = null;
+let ambientRainLfoOsc: OscillatorNode | null = null;
+let ambientRainLfoFilterGain: GainNode | null = null;
+let ambientRainLfoVolGain: GainNode | null = null;
+let ambientRainDropletTimer: ReturnType<typeof setTimeout> | null = null;
+let ambientRainCleanupTimer: ReturnType<typeof setTimeout> | null = null;
 let isAmbientRainActive = false;
 let cachedRainBuffer: AudioBuffer | null = null;
+let cachedPatterBuffer: AudioBuffer | null = null;
 
 function getAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
@@ -165,20 +170,54 @@ export function playVictoryFanfare(soundEnabled: boolean = true) {
   }
 }
 
+export function playPenaltyTone(soundEnabled: boolean = true) {
+  if (!soundEnabled) return;
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+    const notes = [
+      { f: 392.0, d: 0.11 }, // G4
+      { f: 329.63, d: 0.11 }, // E4
+      { f: 246.94, d: 0.2 }, // B3
+    ];
+    let time = ctx.currentTime;
+    notes.forEach((note) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(note.f, time);
+
+      gain.gain.setValueAtTime(0.11, time);
+      gain.gain.exponentialRampToValueAtTime(0.001, time + note.d);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+
+      osc.start(time);
+      osc.stop(time + note.d);
+      time += note.d * 0.9;
+    });
+  } catch {
+    // Ignore
+  }
+}
+
 function createRainAudioBuffer(ctx: AudioContext): AudioBuffer {
   if (cachedRainBuffer && cachedRainBuffer.sampleRate === ctx.sampleRate) {
     return cachedRainBuffer;
   }
   const sampleRate = ctx.sampleRate;
-  const duration = 5.0; // 5-second seamless loop
+  const duration = 14.0; // Long 14-second stereo loop prevents audible repetition
   const length = Math.floor(sampleRate * duration);
   const buffer = ctx.createBuffer(2, length, sampleRate);
 
   for (let channel = 0; channel < 2; channel++) {
     const data = buffer.getChannelData(channel);
-    // Paul Kellet's Pink Noise Filter + Brown Noise warmth
+    // Paul Kellet's Pink Noise Filter + Brown Noise warmth + gentle air smoothing
     let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
     let brown = 0;
+    let smooth = 0;
 
     for (let i = 0; i < length; i++) {
       const white = Math.random() * 2 - 1;
@@ -191,17 +230,21 @@ function createRainAudioBuffer(ctx: AudioContext): AudioBuffer {
       const pink = b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362;
       b6 = white * 0.115926;
 
-      brown = (brown + 0.025 * white) / 1.025;
+      brown = (brown + 0.02 * white) / 1.02;
 
-      // Realistic rain spectrum mix (soothing rain texture with clear acoustic presence)
-      data[i] = pink * 0.15 + brown * 0.45;
+      // Soft, cushioned rain-on-foliage balance (warm brown body + velvety pink mist)
+      const rawMix = pink * 0.095 + brown * 0.52;
+      smooth = smooth * 0.32 + rawMix * 0.68;
+      data[i] = Math.max(-0.95, Math.min(0.95, smooth));
     }
 
-    // Seamless loop smoothing crossfade (first 0.3s and last 0.3s)
-    const fade = Math.floor(sampleRate * 0.3);
+    // Equal-power crossfade over 0.8s so the loop seam is completely imperceptible
+    const fade = Math.floor(sampleRate * 0.8);
     for (let i = 0; i < fade; i++) {
       const ratio = i / fade;
-      data[i] = data[i] * ratio + data[length - fade + i] * (1 - ratio);
+      const fadeIn = Math.sin(ratio * Math.PI * 0.5);
+      const fadeOut = Math.cos(ratio * Math.PI * 0.5);
+      data[i] = data[i] * fadeIn + data[length - fade + i] * fadeOut;
     }
   }
 
@@ -209,30 +252,130 @@ function createRainAudioBuffer(ctx: AudioContext): AudioBuffer {
   return buffer;
 }
 
+function createPatterNoiseBuffer(ctx: AudioContext): AudioBuffer {
+  if (cachedPatterBuffer && cachedPatterBuffer.sampleRate === ctx.sampleRate) {
+    return cachedPatterBuffer;
+  }
+  const sampleRate = ctx.sampleRate;
+  const length = Math.floor(sampleRate * 0.4); // 400ms source pool for randomized slices
+  const buffer = ctx.createBuffer(1, length, sampleRate);
+  const data = buffer.getChannelData(0);
+  let last = 0;
+  for (let i = 0; i < length; i++) {
+    const white = Math.random() * 2 - 1;
+    // Slightly softened noise so droplets feel gentle like rain on leaves/glass
+    last = last * 0.25 + white * 0.75;
+    data[i] = last;
+  }
+  cachedPatterBuffer = buffer;
+  return buffer;
+}
+
 function scheduleOrganicRaindrop(ctx: AudioContext, destination: AudioNode) {
   if (!isAmbientRainActive) return;
   try {
-    const osc = ctx.createOscillator();
-    const dropGain = ctx.createGain();
     const now = ctx.currentTime;
+    const noiseBuffer = createPatterNoiseBuffer(ctx);
+    const src = ctx.createBufferSource();
+    src.buffer = noiseBuffer;
 
-    // Droplet frequencies: 1200Hz - 2800Hz with downward pitch bend
-    const startFreq = 1200 + Math.random() * 1600;
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(startFreq, now);
-    osc.frequency.exponentialRampToValueAtTime(Math.max(100, startFreq * 0.45), now + 0.04);
+    // Soft filtered noise burst ("pitter-patter") instead of harsh sine bloops
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(650 + Math.random() * 1450, now);
+    bp.Q.setValueAtTime(1.4 + Math.random() * 1.8, now);
 
-    const dropVol = 0.015 + Math.random() * 0.02;
-    dropGain.gain.setValueAtTime(dropVol, now);
-    dropGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.04);
+    const dropDuration = 0.018 + Math.random() * 0.032;
+    const dropVol = 0.025 + Math.random() * 0.045;
 
-    osc.connect(dropGain);
-    dropGain.connect(destination);
+    const dropGain = ctx.createGain();
+    dropGain.gain.setValueAtTime(0.0001, now);
+    dropGain.gain.linearRampToValueAtTime(dropVol, now + 0.004);
+    dropGain.gain.exponentialRampToValueAtTime(0.0001, now + dropDuration);
 
-    osc.start(now);
-    osc.stop(now + 0.05);
+    // Gentle left/right stereo placement for cozy room atmosphere
+    if (typeof ctx.createStereoPanner === 'function') {
+      const panner = ctx.createStereoPanner();
+      panner.pan.setValueAtTime(Math.random() * 1.4 - 0.7, now);
+      src.connect(bp);
+      bp.connect(dropGain);
+      dropGain.connect(panner);
+      panner.connect(destination);
+    } else {
+      src.connect(bp);
+      bp.connect(dropGain);
+      dropGain.connect(destination);
+    }
+
+    const maxOffset = Math.max(0.01, noiseBuffer.duration - dropDuration - 0.02);
+    const offset = Math.random() * maxOffset;
+    src.start(now, offset, dropDuration + 0.01);
   } catch {
     // Ignore transient audio error
+  }
+}
+
+function scheduleNextRaindropLoop(ctx: AudioContext, destination: AudioNode) {
+  if (!isAmbientRainActive) return;
+  if (ambientRainDropletTimer) {
+    clearTimeout(ambientRainDropletTimer);
+    ambientRainDropletTimer = null;
+  }
+  // Organic irregular cadence (85ms - 310ms) rather than robotic metronome ticks
+  const nextDelay = 85 + Math.random() * 225;
+  ambientRainDropletTimer = setTimeout(() => {
+    if (!isAmbientRainActive || !ambientRainGain) return;
+    scheduleOrganicRaindrop(ctx, destination);
+    // Occasional soft double-patter for natural rain texture
+    if (Math.random() < 0.25) {
+      setTimeout(() => {
+        if (isAmbientRainActive && ambientRainGain) {
+          scheduleOrganicRaindrop(ctx, destination);
+        }
+      }, 35 + Math.random() * 55);
+    }
+    scheduleNextRaindropLoop(ctx, destination);
+  }, nextDelay);
+}
+
+function cleanupAmbientRainNodes() {
+  if (ambientRainSource) {
+    try {
+      ambientRainSource.stop();
+      ambientRainSource.disconnect();
+    } catch {}
+    ambientRainSource = null;
+  }
+  if (ambientRainLfoOsc) {
+    try {
+      ambientRainLfoOsc.stop();
+      ambientRainLfoOsc.disconnect();
+    } catch {}
+    ambientRainLfoOsc = null;
+  }
+  if (ambientRainLfoFilterGain) {
+    try { ambientRainLfoFilterGain.disconnect(); } catch {}
+    ambientRainLfoFilterGain = null;
+  }
+  if (ambientRainLfoVolGain) {
+    try { ambientRainLfoVolGain.disconnect(); } catch {}
+    ambientRainLfoVolGain = null;
+  }
+  if (ambientRainFilterHigh) {
+    try { ambientRainFilterHigh.disconnect(); } catch {}
+    ambientRainFilterHigh = null;
+  }
+  if (ambientRainFilterLow) {
+    try { ambientRainFilterLow.disconnect(); } catch {}
+    ambientRainFilterLow = null;
+  }
+  if (ambientRainBedGain) {
+    try { ambientRainBedGain.disconnect(); } catch {}
+    ambientRainBedGain = null;
+  }
+  if (ambientRainGain) {
+    try { ambientRainGain.disconnect(); } catch {}
+    ambientRainGain = null;
   }
 }
 
@@ -249,36 +392,25 @@ export function setAmbientWhiteNoise(enable: boolean) {
     if (!enable) {
       isAmbientRainActive = false;
       if (ambientRainDropletTimer) {
-        clearInterval(ambientRainDropletTimer);
+        clearTimeout(ambientRainDropletTimer);
         ambientRainDropletTimer = null;
       }
 
       if (ambientRainGain) {
-        // Smoothly fade out over 0.25s
+        // Smoothly fade out over 0.4s
         try {
-          ambientRainGain.gain.setValueAtTime(ambientRainGain.gain.value, ctx.currentTime);
-          ambientRainGain.gain.linearRampToValueAtTime(0.0001, ctx.currentTime + 0.25);
+          ambientRainGain.gain.cancelScheduledValues(ctx.currentTime);
+          ambientRainGain.gain.setValueAtTime(Math.max(0.0001, ambientRainGain.gain.value), ctx.currentTime);
+          ambientRainGain.gain.linearRampToValueAtTime(0.0001, ctx.currentTime + 0.4);
         } catch {
           // Ignore
         }
 
         ambientRainCleanupTimer = setTimeout(() => {
           if (!isAmbientRainActive) {
-            if (ambientRainSource) {
-              try {
-                ambientRainSource.stop();
-                ambientRainSource.disconnect();
-              } catch {}
-              ambientRainSource = null;
-            }
-            if (ambientRainGain) {
-              try {
-                ambientRainGain.disconnect();
-              } catch {}
-              ambientRainGain = null;
-            }
+            cleanupAmbientRainNodes();
           }
-        }, 280);
+        }, 430);
       }
       return;
     }
@@ -291,52 +423,80 @@ export function setAmbientWhiteNoise(enable: boolean) {
       ctx.resume().catch(() => {});
     }
 
-    // If source & gain are already active, simply ramp volume back up
+    const targetMasterGain = 0.22;
+
+    // If source & gain are already active (e.g., toggled back on during fade-out), ramp back up and resume patter
     if (ambientRainSource && ambientRainGain) {
       try {
-        ambientRainGain.gain.setValueAtTime(ambientRainGain.gain.value, ctx.currentTime);
-        ambientRainGain.gain.linearRampToValueAtTime(0.24, ctx.currentTime + 0.3);
+        ambientRainGain.gain.cancelScheduledValues(ctx.currentTime);
+        ambientRainGain.gain.setValueAtTime(Math.max(0.0001, ambientRainGain.gain.value), ctx.currentTime);
+        ambientRainGain.gain.linearRampToValueAtTime(targetMasterGain, ctx.currentTime + 0.45);
       } catch {}
+      scheduleNextRaindropLoop(ctx, ambientRainGain);
       return;
     }
 
-    // Create rain nodes
+    // Create warm rain nodes
     const buffer = createRainAudioBuffer(ctx);
     const source = ctx.createBufferSource();
     source.buffer = buffer;
     source.loop = true;
 
-    const lowpass = ctx.createBiquadFilter();
-    lowpass.type = 'lowpass';
-    lowpass.frequency.setValueAtTime(3200, ctx.currentTime);
-
     const highpass = ctx.createBiquadFilter();
     highpass.type = 'highpass';
-    highpass.frequency.setValueAtTime(150, ctx.currentTime);
+    highpass.frequency.setValueAtTime(110, ctx.currentTime);
+    highpass.Q.setValueAtTime(0.5, ctx.currentTime);
 
+    const lowpass = ctx.createBiquadFilter();
+    lowpass.type = 'lowpass';
+    lowpass.frequency.setValueAtTime(1650, ctx.currentTime);
+    lowpass.Q.setValueAtTime(0.45, ctx.currentTime);
+
+    // Dedicated bed gain so slow LFO swells gently without affecting master fade envelope
+    const bedGain = ctx.createGain();
+    bedGain.gain.setValueAtTime(0.92, ctx.currentTime);
+
+    // Master rain gain (handles smooth fade in/out + droplet mix)
     const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.001, ctx.currentTime);
-    gain.gain.linearRampToValueAtTime(0.24, ctx.currentTime + 0.35);
+    gain.gain.setValueAtTime(0.0001, ctx.currentTime);
+    gain.gain.linearRampToValueAtTime(targetMasterGain, ctx.currentTime + 0.65);
+
+    // Very slow natural wind-carried rain swell (~12.5s cycle)
+    const lfo = ctx.createOscillator();
+    lfo.type = 'sine';
+    lfo.frequency.setValueAtTime(0.08, ctx.currentTime);
+
+    const lfoFilterGain = ctx.createGain();
+    lfoFilterGain.gain.setValueAtTime(260, ctx.currentTime);
+
+    const lfoVolGain = ctx.createGain();
+    lfoVolGain.gain.setValueAtTime(0.08, ctx.currentTime);
+
+    lfo.connect(lfoFilterGain);
+    lfoFilterGain.connect(lowpass.frequency);
+    lfo.connect(lfoVolGain);
+    lfoVolGain.connect(bedGain.gain);
 
     source.connect(highpass);
     highpass.connect(lowpass);
-    lowpass.connect(gain);
+    lowpass.connect(bedGain);
+    bedGain.connect(gain);
     gain.connect(ctx.destination);
 
     source.start();
+    lfo.start();
 
     ambientRainSource = source;
     ambientRainGain = gain;
+    ambientRainBedGain = bedGain;
     ambientRainFilterLow = lowpass;
     ambientRainFilterHigh = highpass;
+    ambientRainLfoOsc = lfo;
+    ambientRainLfoFilterGain = lfoFilterGain;
+    ambientRainLfoVolGain = lfoVolGain;
 
-    // Start gentle random raindrop generator
-    if (ambientRainDropletTimer) clearInterval(ambientRainDropletTimer);
-    ambientRainDropletTimer = setInterval(() => {
-      if (isAmbientRainActive && gain) {
-        scheduleOrganicRaindrop(ctx, gain);
-      }
-    }, 450);
+    // Start organic raindrop patter generator
+    scheduleNextRaindropLoop(ctx, gain);
   } catch (err) {
     console.error('Ambient rain audio error:', err);
   }

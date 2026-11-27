@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import util from 'node:util';
 import path from 'node:path';
 import fs from 'node:fs';
+import { validateEmailFormat } from './emailValidation';
 
 const scryptAsync = util.promisify(crypto.scrypt);
 
@@ -91,6 +92,7 @@ export interface CompanionDataRecord {
   scratchpad: string | null;
   archive_retention?: string | null;
   milestone_deadlines?: string | null;
+  study_room_theme?: string | null;
   updated_at: number;
 }
 
@@ -203,12 +205,10 @@ export function validateRegistrationInput(body: any): ValidationResult {
     errors.name = 'Name must be between 2 and 50 characters.';
   }
 
-  // Email validation: standard email format
-  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-  if (!email) {
-    errors.email = 'Email address is required.';
-  } else if (!emailRegex.test(email) || email.length > 120) {
-    errors.email = 'Please provide a valid email address.';
+  // Strict email format & disposable/placeholder domain validation
+  const emailCheck = validateEmailFormat(email);
+  if (!emailCheck.valid) {
+    errors.email = emailCheck.error || 'Please provide a valid email address.';
   }
 
   // Password validation: at least 8 characters
@@ -393,6 +393,7 @@ export class DatabaseService {
         scratchpad TEXT,
         archive_retention TEXT NOT NULL DEFAULT 'week',
         milestone_deadlines TEXT NOT NULL DEFAULT '[]',
+        study_room_theme TEXT NOT NULL DEFAULT 'cozy_loft',
         updated_at INTEGER NOT NULL
       );
 
@@ -437,6 +438,9 @@ export class DatabaseService {
       if (!companionCols.some((c) => c.name === 'milestone_deadlines')) {
         this.db.exec("ALTER TABLE user_companion_data ADD COLUMN milestone_deadlines TEXT NOT NULL DEFAULT '[]';");
         this.didAddMilestoneCol = true;
+      }
+      if (!companionCols.some((c) => c.name === 'study_room_theme')) {
+        this.db.exec("ALTER TABLE user_companion_data ADD COLUMN study_room_theme TEXT NOT NULL DEFAULT 'cozy_loft';");
       }
     } catch {
       // Ignore if columns already exist
@@ -1074,6 +1078,13 @@ export class DatabaseService {
     return !row;
   }
 
+  public isEmailAvailable(email: string): boolean {
+    const clean = email.trim().toLowerCase();
+    const stmt = this.db.prepare('SELECT 1 FROM users WHERE LOWER(email) = ?');
+    const row = stmt.get(clean);
+    return !row;
+  }
+
   public findUserByUsernameOrEmail(identifier: string): UserRecord | null {
     const clean = identifier.trim().toLowerCase();
     const stmt = this.db.prepare('SELECT * FROM users WHERE LOWER(username) = ? OR LOWER(email) = ?');
@@ -1512,6 +1523,14 @@ export class DatabaseService {
         milestoneDeadlines = [];
       }
 
+      const allowedThemes = new Set([
+        'cozy_loft',
+        'rainy_cafe',
+        'greenhouse',
+        'arcane_library',
+        'space_observatory',
+      ]);
+
       return {
         availableMinutes: row.available_minutes,
         pet: JSON.parse(row.pet_data),
@@ -1519,6 +1538,10 @@ export class DatabaseService {
         scratchpad: row.scratchpad,
         archiveRetention: row.archive_retention === 'month' ? 'month' : 'week',
         milestoneDeadlines,
+        studyRoomTheme:
+          typeof row.study_room_theme === 'string' && allowedThemes.has(row.study_room_theme)
+            ? row.study_room_theme
+            : 'cozy_loft',
       };
     } catch {
       return null;
@@ -1534,6 +1557,7 @@ export class DatabaseService {
       scratchpad?: string;
       archiveRetention?: 'week' | 'month';
       milestoneDeadlines?: any[];
+      studyRoomTheme?: string;
     }
   ): void {
     const now = Date.now();
@@ -1562,6 +1586,17 @@ export class DatabaseService {
       data.archiveRetention === 'month' || data.archiveRetention === 'week'
         ? data.archiveRetention
         : (existing?.archiveRetention ?? 'week');
+    const allowedThemes = new Set([
+      'cozy_loft',
+      'rainy_cafe',
+      'greenhouse',
+      'arcane_library',
+      'space_observatory',
+    ]);
+    const studyRoomTheme =
+      typeof data.studyRoomTheme === 'string' && allowedThemes.has(data.studyRoomTheme)
+        ? data.studyRoomTheme
+        : (existing?.studyRoomTheme ?? 'cozy_loft');
     const allowedKinds = new Set(['exam', 'lab_eval', 'quiz', 'submission', 'other']);
     const sanitizedMilestones = Array.isArray(data.milestoneDeadlines)
       ? data.milestoneDeadlines
@@ -1575,6 +1610,7 @@ export class DatabaseService {
             time: typeof m.time === 'string' && /^\d{2}:\d{2}$/.test(m.time.trim()) ? m.time.trim() : undefined,
             courseOrNote: typeof m.courseOrNote === 'string' && m.courseOrNote.trim() ? m.courseOrNote.trim().slice(0, 120) : undefined,
             completed: Boolean(m.completed),
+            archivedAt: typeof m.archivedAt === 'number' && Number.isFinite(m.archivedAt) ? m.archivedAt : undefined,
             createdAt: typeof m.createdAt === 'number' && Number.isFinite(m.createdAt) ? m.createdAt : now,
           }))
       : null;
@@ -1584,8 +1620,8 @@ export class DatabaseService {
       : JSON.stringify(existing?.milestoneDeadlines || []);
 
     const stmt = this.db.prepare(`
-      INSERT INTO user_companion_data (user_id, available_minutes, pet_data, activity_log, scratchpad, archive_retention, milestone_deadlines, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO user_companion_data (user_id, available_minutes, pet_data, activity_log, scratchpad, archive_retention, milestone_deadlines, study_room_theme, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(user_id) DO UPDATE SET
         available_minutes = excluded.available_minutes,
         pet_data = excluded.pet_data,
@@ -1593,10 +1629,11 @@ export class DatabaseService {
         scratchpad = excluded.scratchpad,
         archive_retention = excluded.archive_retention,
         milestone_deadlines = excluded.milestone_deadlines,
+        study_room_theme = excluded.study_room_theme,
         updated_at = excluded.updated_at
     `);
 
-    stmt.run(userId, availableMinutes, petStr, actStr, scratch, archiveRetention, milestonesStr, now);
+    stmt.run(userId, availableMinutes, petStr, actStr, scratch, archiveRetention, milestonesStr, studyRoomTheme, now);
   }
 
   // -------------------------------------------------------------------------

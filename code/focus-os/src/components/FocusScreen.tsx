@@ -39,15 +39,16 @@ import {
   Subtask,
   MusicDeckControlHandle,
   MusicDeckSnapshot,
+  StudyRoomThemeId,
 } from '../types';
 import {
   playMechanicalClick,
   playChiptuneBeep,
   playVictoryFanfare,
   playQuestComplete,
+  playPenaltyTone,
 } from '../utils/audio';
 import { getCurrentPetStage } from '../data/petEvolutions';
-import { CURATED_MUSIC_STATIONS } from '../data/initialData';
 import { generateAdaptivePhases, calculateQuestDifficulty, buildQuestFromTask } from '../utils/questPlanner';
 import { PixelStudyRoom } from './PixelStudyRoom';
 
@@ -74,8 +75,11 @@ interface FocusScreenProps {
   onInterruptTask?: (taskId: string, elapsedMinutes?: number, remainingMinutes?: number) => void;
   onRecordPartialFocus?: (minutes: number) => void;
   onZenModeChange?: (isZen: boolean) => void;
+  onZenEarlyExitPenalty?: () => { expLost: number; treatsLost: number; petName: string };
   musicDeck?: MusicDeckSnapshot | null;
   musicControlRef?: React.MutableRefObject<MusicDeckControlHandle | null>;
+  roomTheme?: StudyRoomThemeId;
+  onChangeRoomTheme?: (theme: StudyRoomThemeId) => void;
 }
 
 const CLASSIC_MODES: Record<Exclude<FocusMode, 'quest'>, { label: string; minutes: number; desc: string; icon: React.ReactNode }> = {
@@ -175,8 +179,11 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
   onInterruptTask,
   onRecordPartialFocus,
   onZenModeChange,
+  onZenEarlyExitPenalty,
   musicDeck,
   musicControlRef,
+  roomTheme,
+  onChangeRoomTheme,
 }) => {
   // Mode: 'quest' is primary default!
   const [activeMode, setActiveMode] = useState<FocusMode>('quest');
@@ -250,6 +257,14 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
 
   // Accidental abort safeguard (Hold/Confirm before losing sprint)
   const [showAbortConfirm, setShowAbortConfirm] = useState<boolean>(false);
+
+  // Zen Study Room completion hold & early-exit penalty feedback
+  const [zenTimerCompleted, setZenTimerCompleted] = useState<boolean>(false);
+  const [zenPenaltyNotice, setZenPenaltyNotice] = useState<{
+    petName: string;
+    expLost: number;
+    treatsLost: number;
+  } | null>(null);
 
   // Classic mode timer values
   const [classicTimeLeft, setClassicTimeLeft] = useState<number>(25 * 60);
@@ -491,6 +506,8 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
     playMechanicalClick(soundEnabled);
     playChiptuneBeep(659.25, soundEnabled);
     setInterruptNotice(null);
+    setZenPenaltyNotice(null);
+    setZenTimerCompleted(false);
     setShowAbortConfirm(false);
 
     if (activeCheckpoint) {
@@ -584,8 +601,10 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
   const finishQuestSession = () => {
     setIsTimerRunning(false);
     setIsQuestActive(false);
+    setZenTimerCompleted(false);
     setShowAbortConfirm(false);
     setInterruptNotice(null);
+    setZenPenaltyNotice(null);
     setZenMode(false);
     playVictoryFanfare(soundEnabled);
 
@@ -640,6 +659,7 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
     setShowAbortConfirm(false);
     setIsTimerRunning(false);
     setIsQuestActive(false);
+    setZenTimerCompleted(false);
     setZenMode(false);
     setCurrentPhaseIndex(0);
     setInterruptNotice(null);
@@ -667,6 +687,7 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
     setShowAbortConfirm(false);
     setIsTimerRunning(false);
     setIsQuestActive(false);
+    setZenTimerCompleted(false);
     setZenMode(false);
 
     const totalRoundedMins = focusSecondsElapsed >= 30 ? Math.round(focusSecondsElapsed / 60) : 0;
@@ -714,6 +735,20 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
         timestamp: Date.now(),
       });
     }
+  };
+
+  // Early exit from Zen Study Room before completing task or timer -> applies pet penalty & pauses sprint
+  const handlePenalizedZenExit = () => {
+    playPenaltyTone(soundEnabled);
+    const outcome = onZenEarlyExitPenalty?.();
+    handleInterruptQuest();
+    setZenPenaltyNotice(
+      outcome || {
+        petName: pet.name,
+        expLost: Math.min(pet.exp, 20),
+        treatsLost: pet.berriesAvailable > 0 ? 1 : 0,
+      }
+    );
   };
 
   // Interrupt Classic Sprint -> keeps remaining MM:SS so clicking Resume continues where you left off
@@ -800,10 +835,14 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
       playChiptuneBeep(880, soundEnabled);
       setCurrentPhaseIndex(nextIdx);
       setPhaseSecondsLeft(questConfig.phases[nextIdx].minutes * 60);
+    } else if (isDistractionFree) {
+      setIsTimerRunning(false);
+      setZenTimerCompleted(true);
+      playVictoryFanfare(soundEnabled);
     } else {
       finishQuestSession();
     }
-  }, [phaseSecondsLeft, isTimerRunning, activeMode, isQuestActive, currentPhaseIndex, questConfig.phases, soundEnabled]);
+  }, [phaseSecondsLeft, isTimerRunning, activeMode, isQuestActive, currentPhaseIndex, questConfig.phases, soundEnabled, isDistractionFree]);
 
   // Handle classic sprint completion cleanly outside setInterval
   useEffect(() => {
@@ -909,6 +948,38 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
               ? 'Adaptive Session • 25m Focus → 5m Break → 20m Focus'
               : 'Traditional Pomodoro / Box Breathing'}
           </div>
+        </div>
+      )}
+
+      {/* Early Zen Exit Penalty Notice */}
+      {!isQuestActive && zenPenaltyNotice && (
+        <div
+          id="zen-penalty-banner"
+          className="bg-[#FFF1F0] border-2 border-[#BA1A1A] p-3 pixel-shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+        >
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <div className="font-mono text-xs font-bold text-[#BA1A1A]">
+              Left Zen Study Room Early
+            </div>
+            <p className="font-sans text-xs text-[#2D3142] break-words">
+              {zenPenaltyNotice.petName}{' '}
+              {zenPenaltyNotice.expLost > 0
+                ? `lost ${zenPenaltyNotice.expLost} EXP`
+                : 'lost focus momentum'}
+              {zenPenaltyNotice.treatsLost > 0
+                ? ` and ${zenPenaltyNotice.treatsLost} treat`
+                : ''}
+              {' '}and became Hungry. Finish a focus sprint or feed a treat to cheer them up!
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setZenPenaltyNotice(null)}
+            aria-label="Dismiss early exit penalty notice"
+            className="pixel-btn min-h-[36px] min-w-[36px] px-2.5 py-1 bg-[#FAF8F5] hover:bg-[#E4DFD5] border border-[#2D3142] font-mono text-xs font-bold text-[#2D3142] rounded-xs self-end sm:self-center shrink-0"
+          >
+            Dismiss
+          </button>
         </div>
       )}
 
@@ -1241,7 +1312,7 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
         <div
           className={`border-2 border-[#2D3142] pixel-shadow-lg relative space-y-4 transition-colors ${
             isDistractionFree
-              ? 'bg-[#EBF3EC] p-5 sm:p-8 min-h-[70vh] flex flex-col justify-center'
+              ? 'bg-[#EBF3EC] p-5 sm:p-7 min-h-[52vh] flex flex-col justify-center'
               : 'bg-[#FAF8F5] p-4 sm:p-7'
           }`}
         >
@@ -1378,7 +1449,7 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
           <div className="py-2 flex flex-col items-center justify-center select-none">
             {!zenTimerMode ? (
               /* High-Contrast Digits Mode */
-              <div className="font-mono text-6xl sm:text-8xl md:text-9xl font-black tracking-tight text-[#2D3142] filter drop-shadow-[2px_2px_0px_#CADBFB] sm:drop-shadow-[4px_4px_0px_#CADBFB]">
+              <div className="font-mono text-6xl sm:text-7xl md:text-8xl font-black tracking-tight text-[#2D3142] filter drop-shadow-[2px_2px_0px_#CADBFB] sm:drop-shadow-[4px_4px_0px_#CADBFB]">
                 {timeFormatted}
               </div>
             ) : (
@@ -1903,8 +1974,10 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
         soundEnabled={soundEnabled}
         ambientNoise={ambientNoise}
         onToggleAmbient={onToggleAmbient}
-        activeStation={musicDeck?.activeStation || CURATED_MUSIC_STATIONS[0]}
-        stations={musicDeck?.stations || CURATED_MUSIC_STATIONS}
+        roomTheme={roomTheme}
+        onChangeRoomTheme={onChangeRoomTheme}
+        activeStation={musicDeck?.activeStation ?? null}
+        stations={musicDeck?.stations || []}
         isMusicPlaying={musicDeck?.isPlaying || false}
         onToggleMusic={() => musicControlRef?.current?.togglePlay()}
         onSelectStation={(id) => musicControlRef?.current?.selectStation(id)}
@@ -1912,6 +1985,14 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
         coverUrl={musicDeck?.coverUrl}
         showVinyl={musicDeck?.showVinyl ?? true}
         onToggleVinyl={() => musicControlRef?.current?.toggleShowVinyl?.()}
+        currentTrack={musicDeck?.currentTrack ?? null}
+        playlistTracks={musicDeck?.playlistTracks || []}
+        isLoadingTracks={musicDeck?.isLoadingTracks ?? false}
+        isShuffled={musicDeck?.isShuffled ?? false}
+        onToggleShuffle={() => musicControlRef?.current?.toggleShuffle?.()}
+        onPlayTrack={(track) => musicControlRef?.current?.playTrack?.(track)}
+        onStepTrack={(dir) => musicControlRef?.current?.stepTrack?.(dir)}
+        onLoadLink={(url) => musicControlRef?.current?.loadLink?.(url) || { ok: false, error: 'Deck is not ready yet.' }}
         questConfig={questConfig}
         currentPhase={currentPhase}
         currentPhaseIndex={currentPhaseIndex}
@@ -1923,6 +2004,9 @@ export const FocusScreen: React.FC<FocusScreenProps> = ({
         onAddFiveMin={handleAddFiveMin}
         onAdvancePhase={handleAdvancePhase}
         onInterruptQuest={handleInterruptQuest}
+        zenTimerCompleted={zenTimerCompleted}
+        onCompleteAndExitSafely={finishQuestSession}
+        onPenalizedExit={handlePenalizedZenExit}
         activeTask={activeTask}
         onToggleSubtask={onToggleSubtask}
       />

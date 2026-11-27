@@ -4,13 +4,41 @@ import crypto from 'node:crypto';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import {
-  getDatabase,
-  SafeUser,
-  validateRegistrationInput,
+  SESSION_COOKIE_NAME,
+  extractRequestToken,
+  requireAuth,
+  verifyOptionalAuth,
+  AuthRequest,
+} from './src/middleware/auth.ts';
+import { verifyEmailDomainExists } from './server/emailValidation.ts';
+import {
+  createDbSession,
+  createPasswordUser,
+  deleteDbSession,
+  findUserByUsernameOrEmail,
+  isEmailAvailable,
+  isUsernameAvailable,
+  toAppUser,
+  updateUserProfile,
   validateLoginInput,
+  validateRegistrationInput,
   validateUsernameFormat,
   verifyPassword,
-} from './server/db';
+} from './src/db/users.ts';
+import {
+  consumeOAuthState,
+  createOAuthState,
+  deleteSpotifyConnection,
+  getSpotifyConnection,
+  getUserCompanionData,
+  getUserRoutines,
+  getUserTasks,
+  saveAllUserRoutines,
+  saveAllUserTasks,
+  saveSpotifyConnection,
+  saveUserCompanionData,
+  updateSpotifyTokens,
+} from './src/db/repository.ts';
 
 async function startServer() {
   const app = express();
@@ -137,232 +165,284 @@ async function startServer() {
     }
   });
 
-  // Database Service Initialization
-  const db = getDatabase();
-
-  // Types for authenticated requests
-  interface AuthenticatedRequest extends express.Request {
-    user?: SafeUser;
-    sessionToken?: string;
+  function isHttpsRequest(req: express.Request): boolean {
+    const forwardedProto = String(req.headers['x-forwarded-proto'] || '').toLowerCase();
+    return Boolean(req.secure || forwardedProto.includes('https'));
   }
 
-  // Authentication Middleware: Validates cryptographically random session tokens
-  function requireAuth(req: AuthenticatedRequest, res: express.Response, next: express.NextFunction) {
-    const authHeader = req.headers.authorization;
-    let token = '';
-
-    if (authHeader && authHeader.startsWith('Bearer ')) {
-      token = authHeader.substring(7).trim();
-    } else if (req.headers['x-auth-token']) {
-      token = String(req.headers['x-auth-token']).trim();
+  function setSessionCookie(req: express.Request, res: express.Response, token: string, maxAgeSeconds: number) {
+    const parts = [
+      `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+      'HttpOnly',
+      'Path=/',
+      `Max-Age=${maxAgeSeconds}`,
+    ];
+    if (isHttpsRequest(req)) {
+      parts.push('Secure', 'SameSite=None', 'Partitioned');
+    } else {
+      parts.push('SameSite=Lax');
     }
-
-    if (!token) {
-      res.status(401).json({ error: 'Authentication required. Please log in.' });
-      return;
-    }
-
-    const user = db.validateSession(token);
-    if (!user) {
-      res.status(401).json({ error: 'Invalid or expired session. Please log in again.' });
-      return;
-    }
-
-    req.user = user;
-    req.sessionToken = token;
-    next();
+    res.setHeader('Set-Cookie', parts.join('; '));
   }
 
-  // Auth API: Live check for unique username availability
-  app.get('/api/auth/check-username', (req, res) => {
-    const rawUsername = typeof req.query.username === 'string' ? req.query.username : '';
-    const formatError = validateUsernameFormat(rawUsername);
+  function clearSessionCookie(req: express.Request, res: express.Response) {
+    const parts = [
+      `${SESSION_COOKIE_NAME}=`,
+      'HttpOnly',
+      'Path=/',
+      'Max-Age=0',
+      'Expires=Thu, 01 Jan 1970 00:00:00 GMT',
+    ];
+    if (isHttpsRequest(req)) {
+      parts.push('Secure', 'SameSite=None', 'Partitioned');
+    } else {
+      parts.push('SameSite=Lax');
+    }
+    res.setHeader('Set-Cookie', parts.join('; '));
+  }
+
+  // Auth API: Check live username format & availability
+  app.get('/api/auth/check-username', async (req, res) => {
+    const username = typeof req.query.username === 'string' ? req.query.username.trim() : '';
+    const formatError = validateUsernameFormat(username);
     if (formatError) {
-      res.json({ valid: false, available: false, error: formatError });
+      res.json({ available: false, valid: false, error: formatError });
       return;
     }
 
-    const available = db.isUsernameAvailable(rawUsername);
-    res.json({
-      valid: true,
-      available,
-      error: available ? undefined : 'That username is already taken. Please choose another.',
-    });
+    try {
+      const available = await isUsernameAvailable(username);
+      res.json({
+        available,
+        valid: true,
+        error: available ? undefined : 'That username is already taken.',
+      });
+    } catch (error: any) {
+      res.status(500).json({
+        available: false,
+        valid: false,
+        error: error?.message || 'Unable to verify username.',
+      });
+    }
   });
 
-  // Auth API: Register new user with strict input validation and crypto.scrypt password hashing
+  // Auth API: Check email format, DNS mail records & availability
+  app.get('/api/auth/check-email', async (req, res) => {
+    const rawEmail = typeof req.query.email === 'string' ? req.query.email : '';
+    const verification = await verifyEmailDomainExists(rawEmail);
+
+    if (!verification.valid) {
+      res.json({
+        available: false,
+        valid: false,
+        normalizedEmail: verification.normalizedEmail,
+        suggestion: verification.suggestion,
+        dnsVerified: verification.dnsVerified,
+        error: verification.error,
+      });
+      return;
+    }
+
+    try {
+      const available = await isEmailAvailable(verification.normalizedEmail);
+      res.json({
+        available,
+        valid: true,
+        normalizedEmail: verification.normalizedEmail,
+        dnsVerified: verification.dnsVerified,
+        error: available ? undefined : 'An account with this email already exists.',
+      });
+    } catch (error: any) {
+      res.status(500).json({
+        available: false,
+        valid: false,
+        error: error?.message || 'Unable to verify email availability.',
+      });
+    }
+  });
+
+  // Auth API: Register with username, email & password (backed by Cloud SQL)
   app.post('/api/auth/register', async (req, res) => {
     const validation = validateRegistrationInput(req.body);
     if (!validation.valid) {
-      res.status(400).json({
-        error: 'Validation failed. Please check the entered fields.',
-        details: validation.errors,
-      });
+      const firstError = Object.values(validation.errors)[0] || 'Invalid registration details.';
+      res.status(400).json({ error: firstError, fields: validation.errors });
       return;
     }
 
     const { username, name, email, password, studyMajor, dailyGoalMinutes } = req.body;
-    const cleanUsername = String(username).trim().toLowerCase();
-    const cleanEmail = String(email).trim().toLowerCase();
-
-    // Check username and email uniqueness separately for precise field errors
-    const existingByUsername = db.findUserByUsername(cleanUsername);
-    const existingByEmail = db.findUserByEmail(cleanEmail);
-    if (existingByUsername || existingByEmail) {
-      const details: Record<string, string> = {};
-      if (existingByUsername) {
-        details.username = 'That username is already taken. Please choose another.';
-      }
-      if (existingByEmail) {
-        details.email = 'An account with that email already exists.';
-      }
-      res.status(409).json({
-        error: existingByUsername
-          ? 'That username is already taken. Please choose another.'
-          : 'An account with that email already exists.',
-        details,
+    const emailVerification = await verifyEmailDomainExists(email);
+    if (!emailVerification.valid) {
+      res.status(400).json({
+        error: emailVerification.error || 'Please provide a valid email address.',
+        suggestion: emailVerification.suggestion,
+        fields: { email: emailVerification.error || 'Invalid email address.' },
       });
       return;
     }
 
     try {
-      // Securely hash password using crypto.scrypt
-      const newUser = await db.createUser({
-        username: cleanUsername,
-        name: String(name).trim(),
-        email: cleanEmail,
-        password: String(password),
-        studyMajor: studyMajor ? String(studyMajor).trim() : undefined,
-        dailyGoalMinutes: Number(dailyGoalMinutes) || 45,
-      });
+      const [usernameOk, emailOk] = await Promise.all([
+        isUsernameAvailable(username),
+        isEmailAvailable(emailVerification.normalizedEmail),
+      ]);
 
-      // Generate cryptographically random session token and store hashed token in database
-      const userAgent = req.headers['user-agent'] || undefined;
-      const { token } = db.createSession(newUser.id, userAgent);
-
-      res.status(201).json({
-        user: newUser,
-        token,
-        message: 'Account created and secured successfully with crypto.scrypt!',
-      });
-    } catch (err: any) {
-      const errMsg = String(err?.message || '');
-      if (
-        err &&
-        (err.code === 'SQLITE_CONSTRAINT' ||
-          err.code === 'ERR_SQLITE_ERROR' ||
-          errMsg.includes('UNIQUE constraint failed'))
-      ) {
-        const isEmailConflict = errMsg.includes('users.email');
+      if (!usernameOk) {
         res.status(409).json({
-          error: isEmailConflict
-            ? 'An account with that email already exists.'
-            : 'That username is already taken. Please choose another.',
-          details: isEmailConflict
-            ? { email: 'An account with that email already exists.' }
-            : { username: 'That username is already taken. Please choose another.' },
+          error: 'This username is already taken.',
+          fields: { username: 'This username is already taken.' },
         });
         return;
       }
-      console.error('Registration database error:', err);
-      res.status(500).json({ error: 'Internal server error while creating account.' });
+
+      if (!emailOk) {
+        res.status(409).json({
+          error: 'An account with this email already exists.',
+          fields: { email: 'An account with this email already exists.' },
+        });
+        return;
+      }
+
+      const user = await createPasswordUser({
+        username,
+        name,
+        email: emailVerification.normalizedEmail,
+        password,
+        studyMajor,
+        dailyGoalMinutes,
+      });
+
+      const session = await createDbSession(
+        user.id,
+        typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : undefined
+      );
+      setSessionCookie(req, res, session.token, 30 * 24 * 60 * 60);
+
+      res.status(201).json({
+        user,
+        token: session.token,
+      });
+    } catch (error: any) {
+      if (error?.code === '23505') {
+        const constraint = String(error?.constraint || error?.detail || '').toLowerCase();
+        if (constraint.includes('email')) {
+          res.status(409).json({
+            error: 'An account with this email already exists.',
+            fields: { email: 'An account with this email already exists.' },
+          });
+          return;
+        }
+        res.status(409).json({
+          error: 'This username is already taken.',
+          fields: { username: 'This username is already taken.' },
+        });
+        return;
+      }
+      console.error('Error registering user:', error);
+      res.status(500).json({ error: 'Unable to create account right now. Please try again.' });
     }
   });
 
-  // Auth API: Login with timing-safe crypto.scrypt password verification
+  // Auth API: Login with username or email + password
   app.post('/api/auth/login', async (req, res) => {
     const validation = validateLoginInput(req.body);
     if (!validation.valid) {
-      res.status(400).json({
-        error: 'Validation failed. Please provide your username/email and password.',
-        details: validation.errors,
-      });
+      const firstError = Object.values(validation.errors)[0] || 'Invalid login credentials.';
+      res.status(400).json({ error: firstError, fields: validation.errors });
       return;
     }
 
     const { identifier, password } = req.body;
-    const userRecord = db.findUserByUsernameOrEmail(String(identifier).trim());
+    try {
+      const userRow = await findUserByUsernameOrEmail(identifier);
+      if (!userRow) {
+        res.status(401).json({ error: 'Invalid username/email or password.' });
+        return;
+      }
 
-    if (!userRecord) {
-      res.status(401).json({ error: 'Invalid username/email or password.' });
-      return;
+      if (!userRow.passwordHash || !userRow.passwordSalt) {
+        res.status(401).json({
+          error: 'This account uses Google Sign-In. Please click "Continue with Google" below.',
+        });
+        return;
+      }
+
+      const isPasswordValid = await verifyPassword(
+        password,
+        userRow.passwordSalt,
+        userRow.passwordHash
+      );
+      if (!isPasswordValid) {
+        res.status(401).json({ error: 'Invalid username/email or password.' });
+        return;
+      }
+
+      const user = toAppUser(userRow);
+      const session = await createDbSession(
+        user.id,
+        typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : undefined
+      );
+      setSessionCookie(req, res, session.token, 30 * 24 * 60 * 60);
+
+      res.json({
+        user,
+        token: session.token,
+      });
+    } catch (error: any) {
+      console.error('Error logging in user:', error);
+      res.status(500).json({ error: 'Unable to sign in right now. Please try again.' });
     }
+  });
 
-    // Timing-safe crypto.scrypt password verification
-    const isValidPassword = await verifyPassword(
-      String(password),
-      userRecord.password_salt,
-      userRecord.password_hash
-    );
-
-    if (!isValidPassword) {
-      res.status(401).json({ error: 'Invalid username/email or password.' });
-      return;
+  // Auth API: Logout & revoke DB session / clear session cookie
+  app.post('/api/auth/logout', async (req, res) => {
+    const { token } = extractRequestToken(req);
+    if (token && token.split('.').length !== 3) {
+      await deleteDbSession(token);
     }
+    clearSessionCookie(req, res);
+    res.json({ success: true });
+  });
 
-    // Create cryptographically random session in database
-    const userAgent = req.headers['user-agent'] || undefined;
-    const { token } = db.createSession(userRecord.id, userAgent);
-    const safeUser = db.toSafeUser(userRecord);
-
+  // Auth API: Verify active session (Firebase Google ID token OR Cloud SQL session) & return synced profile
+  app.get('/api/auth/me', requireAuth, (req: AuthRequest, res) => {
     res.json({
-      user: safeUser,
-      token,
-      message: 'Logged in successfully!',
+      user: req.appUser,
     });
   });
 
-  // Auth API: Verify currently active session
-  app.get('/api/auth/me', requireAuth, (req: AuthenticatedRequest, res) => {
-    res.json({
-      user: req.user,
-      token: req.sessionToken,
-    });
-  });
-
-  // Auth API: Logout (invalidates and removes session record from database)
-  app.post('/api/auth/logout', (req: AuthenticatedRequest, res) => {
-    const authHeader = req.headers.authorization;
-    let token = '';
-
-    if (authHeader && authHeader.startsWith('Bearer ')) {
-      token = authHeader.substring(7).trim();
-    } else if (req.headers['x-auth-token']) {
-      token = String(req.headers['x-auth-token']).trim();
+  // Auth API: Update user profile details (name, study major, daily focus goal)
+  app.patch('/api/auth/profile', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const updated = await updateUserProfile(req.userId!, {
+        name: typeof req.body?.name === 'string' ? req.body.name : undefined,
+        studyMajor: typeof req.body?.studyMajor === 'string' ? req.body.studyMajor : undefined,
+        dailyGoalMinutes: req.body?.dailyGoalMinutes,
+      });
+      if (!updated) {
+        res.status(404).json({ error: 'User profile not found.' });
+        return;
+      }
+      res.json({ user: updated });
+    } catch (error: any) {
+      console.error('Error updating user profile:', error);
+      res.status(500).json({ error: error?.message || 'Failed to update user profile.' });
     }
-
-    if (token) {
-      db.deleteSession(token);
-    }
-
-    res.json({ success: true, message: 'Logged out successfully. Session revoked.' });
-  });
-
-  // Auth API: Demo users list for quick prototype testing
-  app.get('/api/auth/demo-users', (req, res) => {
-    const demo = db.getDemoUsers().map((u) => ({
-      username: u.username,
-      name: u.name,
-      email: u.email,
-      studyMajor: u.studyMajor,
-      demoPassword: 'password123',
-    }));
-    res.json({ demoUsers: demo });
   });
 
   // Protected API: Get User Tasks
-  app.get('/api/tasks', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.get('/api/tasks', requireAuth, async (req: AuthRequest, res) => {
     try {
-      const tasks = db.getUserTasks(req.user!.id);
+      const tasks = await getUserTasks(req.userId!);
       res.json({ tasks });
-    } catch (err) {
-      console.error('Error fetching tasks:', err);
-      res.status(500).json({ error: 'Failed to retrieve tasks.' });
+    } catch (error: any) {
+      console.error('Error fetching tasks:', error);
+      res.status(500).json({ error: error?.message || 'Failed to retrieve tasks.' });
     }
   });
 
   // Protected API: Sync/Save All User Tasks
-  app.post('/api/tasks/sync', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.post('/api/tasks/sync', requireAuth, async (req: AuthRequest, res) => {
     const { tasks } = req.body;
     if (!Array.isArray(tasks)) {
       res.status(400).json({ error: 'tasks array is required' });
@@ -370,27 +450,27 @@ async function startServer() {
     }
 
     try {
-      db.saveAllUserTasks(req.user!.id, tasks);
+      await saveAllUserTasks(req.userId!, tasks);
       res.json({ success: true, count: tasks.length });
-    } catch (err) {
-      console.error('Error saving tasks:', err);
-      res.status(500).json({ error: 'Failed to save tasks.' });
+    } catch (error: any) {
+      console.error('Error saving tasks:', error);
+      res.status(500).json({ error: error?.message || 'Failed to save tasks.' });
     }
   });
 
   // Protected API: Get User Routines
-  app.get('/api/routines', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.get('/api/routines', requireAuth, async (req: AuthRequest, res) => {
     try {
-      const routines = db.getUserRoutines(req.user!.id);
+      const routines = await getUserRoutines(req.userId!);
       res.json({ routines });
-    } catch (err) {
-      console.error('Error fetching routines:', err);
-      res.status(500).json({ error: 'Failed to retrieve routines.' });
+    } catch (error: any) {
+      console.error('Error fetching routines:', error);
+      res.status(500).json({ error: error?.message || 'Failed to retrieve routines.' });
     }
   });
 
   // Protected API: Sync/Save All User Routines
-  app.post('/api/routines/sync', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.post('/api/routines/sync', requireAuth, async (req: AuthRequest, res) => {
     const { routines } = req.body;
     if (!Array.isArray(routines)) {
       res.status(400).json({ error: 'routines array is required' });
@@ -398,33 +478,33 @@ async function startServer() {
     }
 
     try {
-      db.saveAllUserRoutines(req.user!.id, routines);
+      await saveAllUserRoutines(req.userId!, routines);
       res.json({ success: true, count: routines.length });
-    } catch (err) {
-      console.error('Error saving routines:', err);
-      res.status(500).json({ error: 'Failed to save routines.' });
+    } catch (error: any) {
+      console.error('Error saving routines:', error);
+      res.status(500).json({ error: error?.message || 'Failed to save routines.' });
     }
   });
 
   // Protected API: Get Companion Data
-  app.get('/api/user/state', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.get('/api/user/state', requireAuth, async (req: AuthRequest, res) => {
     try {
-      const state = db.getUserCompanionData(req.user!.id);
+      const state = await getUserCompanionData(req.userId!);
       res.json({ state });
-    } catch (err) {
-      console.error('Error fetching companion state:', err);
-      res.status(500).json({ error: 'Failed to retrieve state.' });
+    } catch (error: any) {
+      console.error('Error fetching companion state:', error);
+      res.status(500).json({ error: error?.message || 'Failed to retrieve state.' });
     }
   });
 
   // Protected API: Save Companion Data
-  app.post('/api/user/state', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.post('/api/user/state', requireAuth, async (req: AuthRequest, res) => {
     try {
-      db.saveUserCompanionData(req.user!.id, req.body);
+      await saveUserCompanionData(req.userId!, req.body);
       res.json({ success: true });
-    } catch (err) {
-      console.error('Error saving companion state:', err);
-      res.status(500).json({ error: 'Failed to save state.' });
+    } catch (error: any) {
+      console.error('Error saving companion state:', error);
+      res.status(500).json({ error: error?.message || 'Failed to save state.' });
     }
   });
 
@@ -509,21 +589,21 @@ async function startServer() {
   }
 
   async function getValidSpotifyAccessToken(userId: string): Promise<string | null> {
-    const conn = db.getSpotifyConnection(userId);
+    const conn = await getSpotifyConnection(userId);
     if (!conn) return null;
 
-    if (conn.expires_at > Date.now() + 60_000) {
-      return conn.access_token;
+    if (conn.expiresAt > Date.now() + 60_000) {
+      return conn.accessToken;
     }
 
     const creds = getSpotifyCredentials();
-    if (!creds || !conn.refresh_token) {
+    if (!creds || !conn.refreshToken) {
       return null;
     }
 
     const body = new URLSearchParams({
       grant_type: 'refresh_token',
-      refresh_token: conn.refresh_token,
+      refresh_token: conn.refreshToken,
       client_id: creds.clientId,
     });
 
@@ -544,7 +624,7 @@ async function startServer() {
 
       if (!tokenRes.ok) {
         if (tokenRes.status === 400 || tokenRes.status === 401) {
-          db.deleteSpotifyConnection(userId);
+          await deleteSpotifyConnection(userId);
         }
         return null;
       }
@@ -553,7 +633,7 @@ async function startServer() {
       if (!data?.access_token) return null;
       const expiresInSec = Number(data.expires_in) || 3600;
       const expiresAt = Date.now() + expiresInSec * 1000;
-      db.updateSpotifyTokens(userId, {
+      await updateSpotifyTokens(userId, {
         accessToken: data.access_token,
         refreshToken: typeof data.refresh_token === 'string' ? data.refresh_token : null,
         expiresAt,
@@ -565,28 +645,32 @@ async function startServer() {
   }
 
   // Protected API: Check Spotify OAuth configuration & current user's connection status
-  app.get('/api/spotify/status', requireAuth, (req: AuthenticatedRequest, res) => {
-    const creds = getSpotifyCredentials();
-    const redirectUri = getSpotifyRedirectUri();
-    const conn = db.getSpotifyConnection(req.user!.id);
+  app.get('/api/spotify/status', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const creds = getSpotifyCredentials();
+      const redirectUri = getSpotifyRedirectUri();
+      const conn = await getSpotifyConnection(req.userId!);
 
-    res.json({
-      configured: Boolean(creds),
-      redirectUri,
-      connected: Boolean(conn),
-      profile: conn
-        ? {
-            spotifyUserId: conn.spotify_user_id,
-            displayName: conn.display_name || conn.spotify_user_id,
-            product: conn.product || 'free',
-            avatarUrl: conn.avatar_url || undefined,
-          }
-        : null,
-    });
+      res.json({
+        configured: Boolean(creds),
+        redirectUri,
+        connected: Boolean(conn),
+        profile: conn
+          ? {
+              spotifyUserId: conn.spotifyUserId,
+              displayName: conn.displayName || conn.spotifyUserId,
+              product: conn.product || 'free',
+              avatarUrl: conn.avatarUrl || undefined,
+            }
+          : null,
+      });
+    } catch (error: any) {
+      res.status(500).json({ error: error?.message || 'Failed to check Spotify status.' });
+    }
   });
 
   // Protected API: Generate Spotify Authorization URL directly for popup OAuth flow (PKCE S256)
-  app.get('/api/spotify/auth-url', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.get('/api/spotify/auth-url', requireAuth, async (req: AuthRequest, res) => {
     const creds = getSpotifyCredentials();
     const redirectUri = getSpotifyRedirectUri();
 
@@ -600,24 +684,28 @@ async function startServer() {
       return;
     }
 
-    const codeVerifier = crypto.randomBytes(32).toString('base64url');
-    const codeChallenge = crypto.createHash('sha256').update(codeVerifier).digest('base64url');
-    const state = db.createOAuthState(req.user!.id, redirectUri, codeVerifier);
-    const params = new URLSearchParams({
-      client_id: creds.clientId,
-      response_type: 'code',
-      redirect_uri: redirectUri,
-      state,
-      scope: SPOTIFY_SCOPES,
-      code_challenge_method: 'S256',
-      code_challenge: codeChallenge,
-      show_dialog: 'true',
-    });
+    try {
+      const codeVerifier = crypto.randomBytes(32).toString('base64url');
+      const codeChallenge = crypto.createHash('sha256').update(codeVerifier).digest('base64url');
+      const state = await createOAuthState(req.userId!, redirectUri, codeVerifier);
+      const params = new URLSearchParams({
+        client_id: creds.clientId,
+        response_type: 'code',
+        redirect_uri: redirectUri,
+        state,
+        scope: SPOTIFY_SCOPES,
+        code_challenge_method: 'S256',
+        code_challenge: codeChallenge,
+        show_dialog: 'true',
+      });
 
-    res.json({
-      url: `https://accounts.spotify.com/authorize?${params.toString()}`,
-      redirectUri,
-    });
+      res.json({
+        url: `https://accounts.spotify.com/authorize?${params.toString()}`,
+        redirectUri,
+      });
+    } catch (error: any) {
+      res.status(500).json({ error: error?.message || 'Failed to initialize Spotify OAuth.' });
+    }
   });
 
   // OAuth Callback: Exchanges authorization code (PKCE / Secret) for tokens and notifies opener via postMessage
@@ -642,7 +730,7 @@ async function startServer() {
       return;
     }
 
-    const stateRecord = db.consumeOAuthState(state);
+    const stateRecord = await consumeOAuthState(state).catch(() => null);
     if (!stateRecord) {
       res
         .status(400)
@@ -733,7 +821,7 @@ async function startServer() {
           ? profile.images[0].url
           : null;
 
-      db.saveSpotifyConnection(stateRecord.userId, {
+      await saveSpotifyConnection(stateRecord.userId, {
         spotifyUserId: String(profile.id),
         displayName: typeof profile.display_name === 'string' ? profile.display_name : String(profile.id),
         email: typeof profile.email === 'string' ? profile.email : null,
@@ -765,21 +853,25 @@ async function startServer() {
   });
 
   // Protected API: Disconnect Spotify
-  app.post('/api/spotify/disconnect', requireAuth, (req: AuthenticatedRequest, res) => {
-    db.deleteSpotifyConnection(req.user!.id);
-    res.json({ success: true });
+  app.post('/api/spotify/disconnect', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      await deleteSpotifyConnection(req.userId!);
+      res.json({ success: true });
+    } catch (error: any) {
+      res.status(500).json({ error: error?.message || 'Failed to disconnect Spotify.' });
+    }
   });
 
   // Protected API: Fetch authenticated user's Spotify playlists
-  app.get('/api/spotify/playlists', requireAuth, async (req: AuthenticatedRequest, res) => {
-    const accessToken = await getValidSpotifyAccessToken(req.user!.id);
+  app.get('/api/spotify/playlists', requireAuth, async (req: AuthRequest, res) => {
+    const accessToken = await getValidSpotifyAccessToken(req.userId!).catch(() => null);
     if (!accessToken) {
       res.status(401).json({ error: 'Spotify is not connected or session expired.' });
       return;
     }
 
     try {
-      const spRes = await fetch('https://api.spotify.com/v1/me/playlists?limit=24', {
+      const spRes = await fetch('https://api.spotify.com/v1/me/playlists?limit=50', {
         headers: { Authorization: `Bearer ${accessToken}` },
       });
       if (!spRes.ok) {
@@ -790,9 +882,32 @@ async function startServer() {
       }
       const data: any = await spRes.json();
       const items = Array.isArray(data?.items) ? data.items : [];
-      const playlists = items
-        .filter((pl: any) => pl && pl.id && pl.name)
-        .map((pl: any) => ({
+      const validItems = items.filter((pl: any) => pl && pl.id && pl.name);
+
+      const resolvePlaylistTrackCount = async (pl: any): Promise<number | null> => {
+        if (typeof pl.items?.total === 'number') return pl.items.total;
+        if (typeof pl.tracks?.total === 'number') return pl.tracks.total;
+
+        // Fallback for Spotify API variants omitting nested count in simplified playlists
+        const plId = encodeURIComponent(String(pl.id));
+        for (const suffix of ['items?limit=1', 'tracks?limit=1']) {
+          try {
+            const countRes = await fetch(`https://api.spotify.com/v1/playlists/${plId}/${suffix}`, {
+              headers: { Authorization: `Bearer ${accessToken}` },
+            });
+            if (countRes.ok) {
+              const countData: any = await countRes.json();
+              if (typeof countData?.total === 'number') return countData.total;
+            }
+          } catch {
+            // Try next fallback
+          }
+        }
+        return null;
+      };
+
+      const playlists = await Promise.all(
+        validItems.map(async (pl: any) => ({
           id: String(pl.id),
           name: String(pl.name),
           uri: typeof pl.uri === 'string' ? pl.uri : `spotify:playlist:${pl.id}`,
@@ -805,9 +920,10 @@ async function startServer() {
             Array.isArray(pl.images) && pl.images.length > 0 && typeof pl.images[0]?.url === 'string'
               ? pl.images[0].url
               : undefined,
-          trackCount: typeof pl.tracks?.total === 'number' ? pl.tracks.total : 0,
+          trackCount: await resolvePlaylistTrackCount(pl),
           ownerName: typeof pl.owner?.display_name === 'string' ? pl.owner.display_name : 'Spotify',
-        }));
+        }))
+      );
 
       res.json({ playlists });
     } catch {
@@ -816,8 +932,8 @@ async function startServer() {
   });
 
   // Protected API: Fetch currently playing track on Spotify
-  app.get('/api/spotify/now-playing', requireAuth, async (req: AuthenticatedRequest, res) => {
-    const accessToken = await getValidSpotifyAccessToken(req.user!.id);
+  app.get('/api/spotify/now-playing', requireAuth, async (req: AuthRequest, res) => {
+    const accessToken = await getValidSpotifyAccessToken(req.userId!).catch(() => null);
     if (!accessToken) {
       res.status(401).json({ error: 'Spotify is not connected or session expired.' });
       return;
@@ -869,14 +985,14 @@ async function startServer() {
   });
 
   // Protected API: Control active Spotify Connect playback (requires Premium + active Spotify device)
-  app.post('/api/spotify/player/:action', requireAuth, async (req: AuthenticatedRequest, res) => {
+  app.post('/api/spotify/player/:action', requireAuth, async (req: AuthRequest, res) => {
     const action = req.params.action;
     if (!['play', 'pause', 'next', 'previous'].includes(action)) {
       res.status(400).json({ error: 'Unsupported playback action.' });
       return;
     }
 
-    const accessToken = await getValidSpotifyAccessToken(req.user!.id);
+    const accessToken = await getValidSpotifyAccessToken(req.userId!).catch(() => null);
     if (!accessToken) {
       res.status(401).json({ error: 'Spotify is not connected or session expired.' });
       return;
@@ -928,6 +1044,207 @@ async function startServer() {
     } catch {
       res.status(502).json({ error: 'Unable to reach Spotify playback API.' });
     }
+  });
+
+  // Protected API: Toggle Spotify Connect shuffle mode (requires Premium + active device)
+  app.post('/api/spotify/player/shuffle', requireAuth, async (req: AuthRequest, res) => {
+    const state = Boolean(req.body?.state);
+    const accessToken = await getValidSpotifyAccessToken(req.userId!).catch(() => null);
+    if (!accessToken) {
+      res.status(401).json({ error: 'Spotify is not connected or session expired.' });
+      return;
+    }
+
+    try {
+      const spRes = await fetch(
+        `https://api.spotify.com/v1/me/player/shuffle?state=${state ? 'true' : 'false'}`,
+        {
+          method: 'PUT',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
+        }
+      );
+
+      if (spRes.status === 204 || spRes.ok) {
+        res.json({ success: true, state });
+        return;
+      }
+
+      if (spRes.status === 404) {
+        res.status(404).json({
+          error: 'No active Spotify device found for remote shuffle.',
+        });
+        return;
+      }
+
+      if (spRes.status === 403) {
+        res.status(403).json({
+          error: 'Remote Spotify Connect shuffle requires Spotify Premium.',
+        });
+        return;
+      }
+
+      res.status(502).json({ error: 'Unable to toggle shuffle on Spotify.' });
+    } catch {
+      res.status(502).json({ error: 'Unable to reach Spotify shuffle API.' });
+    }
+  });
+
+  // Public / Optional-Auth API: Fetch tracklist for the active Spotify playlist
+  const playlistTracksCache = new Map<
+    string,
+    {
+      tracks: Array<{
+        id: string;
+        uri: string;
+        name: string;
+        artist: string;
+        durationMs: number;
+        coverUrl?: string;
+      }>;
+      expiresAt: number;
+    }
+  >();
+
+  app.get('/api/spotify/playlist-tracks', async (req, res) => {
+    const rawId = typeof req.query.id === 'string' ? req.query.id.trim() : '';
+    if (!/^[A-Za-z0-9]{10,40}$/.test(rawId)) {
+      res.status(400).json({ error: 'Invalid Spotify playlist ID.' });
+      return;
+    }
+
+    const safePlaylistId = encodeURIComponent(rawId);
+
+    // Optional auth lookup so authorized users can load private playlists too
+    const optionalUserId: string | null = await verifyOptionalAuth(req);
+
+    const cacheKey = `${optionalUserId || 'public'}:${rawId}`;
+    const cached = playlistTracksCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      res.json({ tracks: cached.tracks });
+      return;
+    }
+
+    type NormalizedTrack = {
+      id: string;
+      uri: string;
+      name: string;
+      artist: string;
+      durationMs: number;
+      coverUrl?: string;
+    };
+
+    const normalizeApiItems = (items: any[]): NormalizedTrack[] => {
+      const out: NormalizedTrack[] = [];
+      for (const entry of items) {
+        const track = entry?.item || entry?.track;
+        if (!track || typeof track.name !== 'string') continue;
+        const uri = typeof track.uri === 'string' ? track.uri : track.id ? `spotify:track:${track.id}` : '';
+        if (!uri.startsWith('spotify:track:')) continue;
+        const trackId = typeof track.id === 'string' && track.id ? track.id : uri.split(':').pop() || uri;
+        const artists = Array.isArray(track.artists)
+          ? track.artists.map((a: any) => a?.name).filter(Boolean).join(', ')
+          : '';
+        const coverUrl =
+          Array.isArray(track.album?.images) && track.album.images.length > 0
+            ? track.album.images[track.album.images.length - 1]?.url || track.album.images[0]?.url
+            : undefined;
+        out.push({
+          id: trackId,
+          uri,
+          name: track.name.trim(),
+          artist: (artists || 'Spotify').replace(/\u00a0/g, ' ').trim(),
+          durationMs: typeof track.duration_ms === 'number' ? track.duration_ms : 0,
+          coverUrl,
+        });
+      }
+      return out;
+    };
+
+    // 1. Try authenticated Spotify Web API if user has a connected token
+    if (optionalUserId) {
+      const accessToken = await getValidSpotifyAccessToken(optionalUserId);
+      if (accessToken) {
+        for (const suffix of ['items?limit=100', 'tracks?limit=100']) {
+          try {
+            const spRes = await fetch(`https://api.spotify.com/v1/playlists/${safePlaylistId}/${suffix}`, {
+              headers: { Authorization: `Bearer ${accessToken}` },
+            });
+            if (spRes.ok) {
+              const data: any = await spRes.json();
+              const items = Array.isArray(data?.items) ? data.items : [];
+              const tracks = normalizeApiItems(items);
+              if (tracks.length > 0) {
+                playlistTracksCache.set(cacheKey, {
+                  tracks,
+                  expiresAt: Date.now() + 10 * 60 * 1000,
+                });
+                res.json({ tracks });
+                return;
+              }
+            }
+          } catch {
+            // Fall through to next suffix / embed parser
+          }
+        }
+      }
+    }
+
+    // 2. Fallback: parse public Spotify embed __NEXT_DATA__ trackList
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 5000);
+      const embedRes = await fetch(`https://open.spotify.com/embed/playlist/${safePlaylistId}`, {
+        signal: controller.signal,
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (compatible; focus.os/1.0)',
+          Accept: 'text/html',
+        },
+      });
+      clearTimeout(timeout);
+
+      if (embedRes.ok) {
+        const html = await embedRes.text();
+        const match = html.match(/<script id="__NEXT_DATA__" type="application\/json">([\s\S]*?)<\/script>/);
+        if (match && match[1]) {
+          const parsed: any = JSON.parse(match[1]);
+          const trackList = parsed?.props?.pageProps?.state?.data?.entity?.trackList;
+          if (Array.isArray(trackList)) {
+            const tracks: NormalizedTrack[] = trackList
+              .filter((t: any) => t && typeof t.title === 'string' && typeof t.uri === 'string')
+              .map((t: any, index: number) => {
+                const uri = String(t.uri);
+                const id = uri.split(':').pop() || `${rawId}-${index}`;
+                const artist =
+                  typeof t.subtitle === 'string' && t.subtitle.trim()
+                    ? t.subtitle.replace(/\u00a0/g, ' ').trim()
+                    : 'Spotify';
+                return {
+                  id,
+                  uri,
+                  name: t.title.trim(),
+                  artist,
+                  durationMs: typeof t.duration === 'number' ? t.duration : 0,
+                };
+              });
+
+            if (tracks.length > 0) {
+              playlistTracksCache.set(cacheKey, {
+                tracks,
+                expiresAt: Date.now() + 10 * 60 * 1000,
+              });
+              res.json({ tracks });
+              return;
+            }
+          }
+        }
+      }
+    } catch {
+      // Return empty tracks gracefully
+    }
+
+    res.json({ tracks: [] });
   });
 
 

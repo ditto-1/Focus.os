@@ -357,7 +357,7 @@ export const SpotifyConnectModal: React.FC<SpotifyConnectModalProps> = ({
                     Spotify account linking is not enabled yet
                   </div>
                   <p className="font-sans text-[#2D3142]/80 leading-relaxed">
-                    You can still spin <strong>Lofi Girl</strong> and <strong>Deep Focus</strong> right on the Focus Deck. To enable personal Spotify account sign-in, the app owner needs to connect a Spotify Client ID.
+                    You can still paste any Spotify playlist, album, or track link directly on the Focus Deck. To enable personal Spotify account sign-in, the app owner needs to connect a Spotify Client ID.
                   </p>
                 </div>
               </div>

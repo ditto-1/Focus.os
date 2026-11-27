@@ -55,6 +55,16 @@ interface WhatShouldIDoNowProps {
     time?: string;
     courseOrNote?: string;
   }) => void;
+  onUpdateMilestone?: (
+    id: string,
+    updates: {
+      title: string;
+      kind: MilestoneKind;
+      date: string;
+      time?: string;
+      courseOrNote?: string;
+    }
+  ) => void;
   onToggleMilestone?: (id: string) => void;
   onDeleteMilestone?: (id: string) => void;
   soundEnabled: boolean;
@@ -74,6 +84,7 @@ export const WhatShouldIDoNow: React.FC<WhatShouldIDoNowProps> = ({
   lastScheduleEvent: externalLastScheduleEvent,
   milestones = [],
   onAddMilestone,
+  onUpdateMilestone,
   onToggleMilestone,
   onDeleteMilestone,
   soundEnabled,
@@ -894,6 +905,7 @@ export const WhatShouldIDoNow: React.FC<WhatShouldIDoNowProps> = ({
           tasks={tasks}
           milestones={milestones}
           onAddMilestone={onAddMilestone}
+          onUpdateMilestone={onUpdateMilestone}
           onToggleMilestone={onToggleMilestone}
           onDeleteMilestone={onDeleteMilestone}
           onStartFocusOnTask={onStartFocusOnTask}

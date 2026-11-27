@@ -62,15 +62,22 @@ export const CustomPetStudio: React.FC<CustomPetStudioProps> = ({
   const [showGrid, setShowGrid] = useState<boolean>(true);
   const [hoverCoord, setHoverCoord] = useState<{ x: number; y: number } | null>(null);
   const [savedToast, setSavedToast] = useState<string | null>(null);
+  const [autosaveStatus, setAutosaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
 
   // 16x16 pixel matrix: '' represents transparent / blank
   const [pixels, setPixels] = useState<string[][]>(() =>
     Array(GRID_SIZE).fill(null).map(() => Array(GRID_SIZE).fill(''))
   );
 
-  // Mutable ref to always have latest pixel matrix during rapid drag events
+  // Mutable refs to always have latest state during rapid drag events, stage switches, or unmount
   const pixelsRef = useRef<string[][]>(pixels);
   pixelsRef.current = pixels;
+  const selectedStageRef = useRef<1 | 2 | 3 | 4>(selectedStage);
+  selectedStageRef.current = selectedStage;
+  const onSaveStageArtRef = useRef(onSaveStageArt);
+  onSaveStageArtRef.current = onSaveStageArt;
+  const isDirtyRef = useRef<boolean>(false);
+  const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Track the stage and art that was last loaded into pixels to avoid erasing active drawings
   const lastLoadedStageRef = useRef<number | null>(null);
@@ -84,6 +91,81 @@ export const CustomPetStudio: React.FC<CustomPetStudioProps> = ({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  const hasAnyPixels = useCallback((grid: string[][]): boolean => {
+    for (let y = 0; y < GRID_SIZE; y++) {
+      for (let x = 0; x < GRID_SIZE; x++) {
+        if (grid[y]?.[x]) return true;
+      }
+    }
+    return false;
+  }, []);
+
+  const gridToPngDataUrl = useCallback((grid: string[][]): string => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 64;
+    canvas.height = 64;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return '';
+    ctx.imageSmoothingEnabled = false;
+
+    const scale = 64 / GRID_SIZE;
+    for (let y = 0; y < GRID_SIZE; y++) {
+      for (let x = 0; x < GRID_SIZE; x++) {
+        const color = grid[y]?.[x];
+        if (color) {
+          ctx.fillStyle = color;
+          ctx.fillRect(x * scale, y * scale, scale, scale);
+        }
+      }
+    }
+    return canvas.toDataURL('image/png');
+  }, []);
+
+  const flushAutosave = useCallback(
+    (stageToSave: 1 | 2 | 3 | 4 = selectedStageRef.current, gridToSave: string[][] = pixelsRef.current) => {
+      if (autosaveTimerRef.current) {
+        clearTimeout(autosaveTimerRef.current);
+        autosaveTimerRef.current = null;
+      }
+      if (!isDirtyRef.current) return;
+      isDirtyRef.current = false;
+
+      const hasPixels = hasAnyPixels(gridToSave);
+      if (!hasPixels && !lastLoadedArtRef.current) {
+        setAutosaveStatus('idle');
+        return;
+      }
+
+      const nextDataUrl = hasPixels ? gridToPngDataUrl(gridToSave) : undefined;
+      if (stageToSave === selectedStageRef.current) {
+        // Prevent the prop reload effect from overwriting or flickering the active canvas
+        lastLoadedArtRef.current = nextDataUrl;
+      }
+      onSaveStageArtRef.current(stageToSave, nextDataUrl);
+      setAutosaveStatus('saved');
+    },
+    [gridToPngDataUrl, hasAnyPixels]
+  );
+
+  const scheduleAutosave = useCallback(
+    (immediate = false) => {
+      isDirtyRef.current = true;
+      if (autosaveTimerRef.current) {
+        clearTimeout(autosaveTimerRef.current);
+        autosaveTimerRef.current = null;
+      }
+      if (immediate) {
+        flushAutosave(selectedStageRef.current, pixelsRef.current);
+        return;
+      }
+      setAutosaveStatus('saving');
+      autosaveTimerRef.current = setTimeout(() => {
+        flushAutosave(selectedStageRef.current, pixelsRef.current);
+      }, 250);
+    },
+    [flushAutosave]
+  );
+
   // Helper: push state to undo stack
   const pushHistory = (currentPixels: string[][]) => {
     historyRef.current = [...historyRef.current.slice(-15), currentPixels.map((r) => [...r])];
@@ -96,6 +178,7 @@ export const CustomPetStudio: React.FC<CustomPetStudioProps> = ({
     if (prev) {
       pixelsRef.current = prev;
       setPixels(prev);
+      scheduleAutosave(true);
     }
   };
 
@@ -126,21 +209,27 @@ export const CustomPetStudio: React.FC<CustomPetStudioProps> = ({
     renderCanvas();
   }, [renderCanvas]);
 
-  // Release pointer drag globally if user releases mouse outside canvas
+  // Release pointer drag globally and flush any unsaved drawing on pointer up or unmount
   useEffect(() => {
     const handleGlobalPointerUp = () => {
-      isPointerDownRef.current = false;
+      if (isPointerDownRef.current) {
+        isPointerDownRef.current = false;
+        flushAutosave(selectedStageRef.current, pixelsRef.current);
+      }
     };
     window.addEventListener('pointerup', handleGlobalPointerUp);
-    return () => window.removeEventListener('pointerup', handleGlobalPointerUp);
-  }, []);
+    return () => {
+      window.removeEventListener('pointerup', handleGlobalPointerUp);
+      flushAutosave(selectedStageRef.current, pixelsRef.current);
+    };
+  }, [flushAutosave]);
 
   // Current stage's saved art string (primitive or undefined)
   const currentStageArt = customSpriteStages[`stage${selectedStage}` as keyof typeof customSpriteStages];
 
   // Load existing art for the selected stage if available or when stage changes
   useEffect(() => {
-    // Only reload if the selected stage changed OR the stage's saved art string changed
+    // Only reload if the selected stage changed OR the stage's saved art string changed externally
     const stageChanged = lastLoadedStageRef.current !== selectedStage;
     const artChanged = lastLoadedArtRef.current !== currentStageArt;
 
@@ -150,11 +239,19 @@ export const CustomPetStudio: React.FC<CustomPetStudioProps> = ({
 
     lastLoadedStageRef.current = selectedStage;
     lastLoadedArtRef.current = currentStageArt;
+    isDirtyRef.current = false;
     historyRef.current = [];
+    setAutosaveStatus(currentStageArt ? 'saved' : 'idle');
 
-    if (currentStageArt && currentStageArt.startsWith('data:image')) {
+    const targetStage = selectedStage;
+    const expectedArt = currentStageArt;
+
+    if (expectedArt && expectedArt.startsWith('data:image')) {
       const img = new Image();
       img.onload = () => {
+        if (selectedStageRef.current !== targetStage || lastLoadedArtRef.current !== expectedArt) {
+          return;
+        }
         const tempCanvas = document.createElement('canvas');
         tempCanvas.width = GRID_SIZE;
         tempCanvas.height = GRID_SIZE;
@@ -184,7 +281,7 @@ export const CustomPetStudio: React.FC<CustomPetStudioProps> = ({
           setPixels(newGrid);
         }
       };
-      img.src = currentStageArt;
+      img.src = expectedArt;
     } else {
       // Clear grid for fresh stage
       const blankGrid = Array(GRID_SIZE).fill(null).map(() => Array(GRID_SIZE).fill(''));
@@ -192,28 +289,6 @@ export const CustomPetStudio: React.FC<CustomPetStudioProps> = ({
       setPixels(blankGrid);
     }
   }, [selectedStage, currentStageArt]);
-
-  // Convert current pixel grid to PNG Data URL
-  const generatePngDataUrl = useCallback((): string => {
-    const canvas = document.createElement('canvas');
-    canvas.width = 64;
-    canvas.height = 64;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return '';
-    ctx.imageSmoothingEnabled = false;
-
-    const scale = 64 / GRID_SIZE;
-    for (let y = 0; y < GRID_SIZE; y++) {
-      for (let x = 0; x < GRID_SIZE; x++) {
-        const color = pixels[y]?.[x];
-        if (color) {
-          ctx.fillStyle = color;
-          ctx.fillRect(x * scale, y * scale, scale, scale);
-        }
-      }
-    }
-    return canvas.toDataURL('image/png');
-  }, [pixels]);
 
   // Flood fill algorithm
   const floodFill = (startX: number, startY: number, targetColor: string, fillColor: string) => {
@@ -237,6 +312,7 @@ export const CustomPetStudio: React.FC<CustomPetStudioProps> = ({
     pushHistory(pixelsRef.current);
     pixelsRef.current = gridCopy;
     setPixels(gridCopy);
+    scheduleAutosave(true);
   };
 
   // Coordinate mapper from pointer event to (x, y) 0..15
@@ -293,6 +369,7 @@ export const CustomPetStudio: React.FC<CustomPetStudioProps> = ({
     pixelsRef.current = nextMatrix;
 
     setPixels(nextMatrix);
+    scheduleAutosave(false);
   };
 
   // Pointer event handlers on the canvas
@@ -321,9 +398,18 @@ export const CustomPetStudio: React.FC<CustomPetStudioProps> = ({
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
     isPointerDownRef.current = false;
+    flushAutosave(selectedStageRef.current, pixelsRef.current);
     try {
       e.currentTarget.releasePointerCapture(e.pointerId);
     } catch {}
+  };
+
+  const handleSelectStage = (nextStage: 1 | 2 | 3 | 4) => {
+    if (nextStage === selectedStage) return;
+    playMechanicalClick(soundEnabled);
+    // Flush any active drawing on the current stage before switching!
+    flushAutosave(selectedStage, pixelsRef.current);
+    setSelectedStage(nextStage);
   };
 
   const handleClearCanvas = () => {
@@ -332,22 +418,44 @@ export const CustomPetStudio: React.FC<CustomPetStudioProps> = ({
     const blank = Array(GRID_SIZE).fill(null).map(() => Array(GRID_SIZE).fill(''));
     pixelsRef.current = blank;
     setPixels(blank);
+    scheduleAutosave(true);
   };
 
   // Save current art to companion state
   const handleApplyArt = () => {
     playQuestComplete(soundEnabled);
-    const dataUrl = generatePngDataUrl();
+    if (autosaveTimerRef.current) {
+      clearTimeout(autosaveTimerRef.current);
+      autosaveTimerRef.current = null;
+    }
+    isDirtyRef.current = false;
+    const dataUrl = hasAnyPixels(pixelsRef.current) ? gridToPngDataUrl(pixelsRef.current) : undefined;
+    lastLoadedArtRef.current = dataUrl;
     onSaveStageArt(selectedStage, dataUrl);
-    setSavedToast(`✓ Stage ${selectedStage} art applied to companion!`);
+    setAutosaveStatus(dataUrl ? 'saved' : 'idle');
+    setSavedToast(
+      dataUrl
+        ? `✓ Stage ${selectedStage} art saved & applied to companion!`
+        : `Stage ${selectedStage} cleared.`
+    );
     setTimeout(() => setSavedToast(null), 3000);
   };
 
   // Reset current stage to default
   const handleResetStage = (stg: 1 | 2 | 3 | 4) => {
     playMechanicalClick(soundEnabled);
-    handleClearCanvas();
+    if (autosaveTimerRef.current) {
+      clearTimeout(autosaveTimerRef.current);
+      autosaveTimerRef.current = null;
+    }
+    isDirtyRef.current = false;
+    const blank = Array(GRID_SIZE).fill(null).map(() => Array(GRID_SIZE).fill(''));
+    historyRef.current = [];
+    pixelsRef.current = blank;
+    setPixels(blank);
+    lastLoadedArtRef.current = undefined;
     onSaveStageArt(stg, undefined);
+    setAutosaveStatus('idle');
     setSavedToast(`Stage ${stg} reset to default creature sprite.`);
     setTimeout(() => setSavedToast(null), 3000);
   };
@@ -467,10 +575,7 @@ export const CustomPetStudio: React.FC<CustomPetStudioProps> = ({
                 key={stg}
                 type="button"
                 id={`pet-studio-stage-${stg}`}
-                onClick={() => {
-                  playMechanicalClick(soundEnabled);
-                  setSelectedStage(stg);
-                }}
+                onClick={() => handleSelectStage(stg)}
                 className={`pixel-btn p-2 rounded-lg border-2 border-[#2D3142] text-left transition-all ${
                   isSelected
                     ? 'bg-[#7FB685] font-bold pixel-shadow'
@@ -554,7 +659,10 @@ export const CustomPetStudio: React.FC<CustomPetStudioProps> = ({
                   onPointerMove={handlePointerMove}
                   onPointerUp={handlePointerUp}
                   onPointerLeave={() => {
-                    isPointerDownRef.current = false;
+                    if (isPointerDownRef.current) {
+                      isPointerDownRef.current = false;
+                      flushAutosave(selectedStageRef.current, pixelsRef.current);
+                    }
                     setHoverCoord(null);
                   }}
                   className="w-full h-full cursor-crosshair relative z-10 touch-none block"
@@ -767,14 +875,23 @@ export const CustomPetStudio: React.FC<CustomPetStudioProps> = ({
               </div>
             </div>
 
-            {/* Live Stage Preview Card */}
+            {/* Live Stage Preview Card + Autosave Status */}
             <div className="p-2.5 bg-[#EBF3EC] border-2 border-[#2D3142] rounded-lg flex items-center justify-between gap-2">
               <div className="min-w-0">
-                <div className="font-mono text-[10px] font-bold text-[#35693F]">
-                  STAGE {selectedStage} PREVIEW
+                <div className="flex items-center gap-1.5">
+                  <span className="font-mono text-[10px] font-bold text-[#35693F]">
+                    STAGE {selectedStage} PREVIEW
+                  </span>
+                  <span className="font-mono text-[9px] font-bold px-1.5 py-0.2 bg-[#FAF8F5] border border-[#35693F]/40 text-[#35693F] rounded-xs">
+                    {autosaveStatus === 'saving'
+                      ? 'AUTOSAVING...'
+                      : autosaveStatus === 'saved' || currentCustomArt
+                      ? 'AUTOSAVED'
+                      : 'AUTOSAVE ON'}
+                  </span>
                 </div>
-                <div className="font-sans text-[11px] text-[#2D3142]/80 truncate">
-                  {currentCustomArt ? 'Custom sprite applied' : 'Ready to apply art'}
+                <div className="font-sans text-[11px] text-[#2D3142]/80 truncate mt-0.5">
+                  {currentCustomArt ? 'Saved to stage · safe to switch tabs' : 'Strokes autosave automatically'}
                 </div>
               </div>
 

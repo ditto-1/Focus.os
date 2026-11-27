@@ -20,19 +20,44 @@ import {
   ChevronDown,
   Wind,
   Heart,
+  Shuffle,
+  ListMusic,
+  Music,
+  ShieldAlert,
+  Lock,
+  Link2,
+  Palette,
+  Footprints,
 } from 'lucide-react';
 import {
   FocusQuestConfig,
   MusicStation,
   PetState,
+  PlaylistTrackItem,
   QuestPhase,
+  StudyRoomSky,
+  StudyRoomThemeId,
   TaskItem,
 } from '../types';
 import { getCurrentPetStage, PET_SPECIES_CONFIGS } from '../data/petEvolutions';
+import {
+  SKY_ORDER,
+  STUDY_ROOM_THEMES,
+  STUDY_ROOM_THEME_EVENT,
+  STUDY_ROOM_THEME_MAP,
+  isValidStudyRoomTheme,
+  loadSavedStudyRoomTheme,
+  saveStudyRoomTheme,
+} from '../data/studyRoomThemes';
 import { playChiptuneBeep, playMechanicalClick, playQuestComplete } from '../utils/audio';
+import {
+  calculateZenPenaltyPreview,
+  evaluateZenExitStatus,
+  ZEN_EXIT_COOLDOWN_SECONDS,
+} from '../utils/zenCommitment';
 import cozyVinylFallback from '../assets/images/cozy_vinyl_fallback_1795383353650.jpg';
 
-export type StudyRoomSky = 'twilight' | 'midnight' | 'dusk' | 'dawn';
+export type { StudyRoomSky };
 
 interface PixelStudyRoomProps {
   isOpen: boolean;
@@ -42,7 +67,9 @@ interface PixelStudyRoomProps {
   soundEnabled: boolean;
   ambientNoise: boolean;
   onToggleAmbient: () => void;
-  activeStation: MusicStation;
+  roomTheme?: StudyRoomThemeId;
+  onChangeRoomTheme?: (theme: StudyRoomThemeId) => void;
+  activeStation: MusicStation | null;
   stations: MusicStation[];
   isMusicPlaying: boolean;
   onToggleMusic: () => void;
@@ -51,6 +78,14 @@ interface PixelStudyRoomProps {
   coverUrl?: string;
   showVinyl?: boolean;
   onToggleVinyl?: () => void;
+  currentTrack?: PlaylistTrackItem | null;
+  playlistTracks?: PlaylistTrackItem[];
+  isLoadingTracks?: boolean;
+  isShuffled?: boolean;
+  onToggleShuffle?: () => void;
+  onPlayTrack?: (track: PlaylistTrackItem) => void;
+  onStepTrack?: (direction: -1 | 1) => void;
+  onLoadLink?: (rawUrl: string) => { ok: boolean; error?: string };
   // Quest Zen Mode controls (used when mode === 'quest')
   questConfig?: FocusQuestConfig;
   currentPhase?: QuestPhase;
@@ -63,87 +98,27 @@ interface PixelStudyRoomProps {
   onAddFiveMin?: () => void;
   onAdvancePhase?: () => void;
   onInterruptQuest?: () => void;
+  zenTimerCompleted?: boolean;
+  onCompleteAndExitSafely?: () => void;
+  onPenalizedExit?: () => void;
   activeTask?: TaskItem | null;
   onToggleSubtask?: (taskId: string, subtaskId: string) => void;
 }
 
-const SKY_ORDER: StudyRoomSky[] = ['twilight', 'midnight', 'dusk', 'dawn'];
-
-const SKY_PALETTES: Record<
-  StudyRoomSky,
-  {
-    label: string;
-    skyTop: string;
-    skyBottom: string;
-    wallTint: string;
-    floorTint: string;
-    showStars: boolean;
-    celestial: 'crescent' | 'fullmoon' | 'sunset' | 'sunbeams';
-  }
-> = {
-  twilight: {
-    label: 'Twilight',
-    skyTop: '#262B4D',
-    skyBottom: '#5D527C',
-    wallTint: '#363A52',
-    floorTint: '#4A3832',
-    showStars: true,
-    celestial: 'crescent',
-  },
-  midnight: {
-    label: 'Midnight',
-    skyTop: '#161930',
-    skyBottom: '#2B325C',
-    wallTint: '#292D42',
-    floorTint: '#3D2E2A',
-    showStars: true,
-    celestial: 'fullmoon',
-  },
-  dusk: {
-    label: 'Dusk',
-    skyTop: '#6C597A',
-    skyBottom: '#E9A089',
-    wallTint: '#4B4457',
-    floorTint: '#594238',
-    showStars: false,
-    celestial: 'sunset',
-  },
-  dawn: {
-    label: 'Morning',
-    skyTop: '#8FB9DC',
-    skyBottom: '#FBE0B4',
-    wallTint: '#62697D',
-    floorTint: '#6B5242',
-    showStars: false,
-    celestial: 'sunbeams',
-  },
-};
-
-const STUDY_NOTES = [
-  'Single-task gently — one quiet block at a time.',
-  'Unclench your jaw and drop your shoulders.',
-  'Progress beats perfection. Keep steady pace.',
-  'Hydrate first, then dive back into your flow.',
-  'Small 10-minute bursts unlock big momentum.',
-];
-
-const RAIN_DROPS = [
-  { x: 35, delay: '0s', h: 7 },
-  { x: 46, delay: '0.35s', h: 6 },
-  { x: 58, delay: '0.7s', h: 8 },
-  { x: 69, delay: '0.18s', h: 6 },
-  { x: 80, delay: '0.52s', h: 7 },
-  { x: 91, delay: '0.88s', h: 6 },
-  { x: 41, delay: '0.62s', h: 7 },
-  { x: 63, delay: '0.96s', h: 6 },
-  { x: 85, delay: '0.28s', h: 7 },
-];
 
 function formatMMSS(totalSec: number): string {
   const safe = Math.max(0, Math.floor(totalSec));
   const m = Math.floor(safe / 60);
   const s = safe % 60;
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+function formatTrackDuration(ms?: number): string {
+  if (!ms || ms <= 0) return '--:--';
+  const totalSec = Math.floor(ms / 1000);
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${mins}:${secs.toString().padStart(2, '0')}`;
 }
 
 export const PixelStudyRoom: React.FC<PixelStudyRoomProps> = ({
@@ -154,6 +129,8 @@ export const PixelStudyRoom: React.FC<PixelStudyRoomProps> = ({
   soundEnabled,
   ambientNoise,
   onToggleAmbient,
+  roomTheme,
+  onChangeRoomTheme,
   activeStation,
   stations,
   isMusicPlaying,
@@ -163,6 +140,14 @@ export const PixelStudyRoom: React.FC<PixelStudyRoomProps> = ({
   coverUrl,
   showVinyl = true,
   onToggleVinyl,
+  currentTrack = null,
+  playlistTracks = [],
+  isLoadingTracks = false,
+  isShuffled = false,
+  onToggleShuffle,
+  onPlayTrack,
+  onStepTrack,
+  onLoadLink,
   questConfig,
   currentPhase,
   currentPhaseIndex = 0,
@@ -174,11 +159,19 @@ export const PixelStudyRoom: React.FC<PixelStudyRoomProps> = ({
   onAddFiveMin,
   onAdvancePhase,
   onInterruptQuest,
+  zenTimerCompleted = false,
+  onCompleteAndExitSafely,
+  onPenalizedExit,
   activeTask,
   onToggleSubtask,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const sceneScrollRef = useRef<HTMLDivElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const [localRoomTheme, setLocalRoomTheme] = useState<StudyRoomThemeId>(() =>
+    roomTheme && isValidStudyRoomTheme(roomTheme) ? roomTheme : loadSavedStudyRoomTheme()
+  );
+  const [showThemePicker, setShowThemePicker] = useState<boolean>(false);
   const [sky, setSky] = useState<StudyRoomSky>('twilight');
   const [lampOn, setLampOn] = useState<boolean>(true);
   const [fairyLightsOn, setFairyLightsOn] = useState<boolean>(true);
@@ -186,15 +179,140 @@ export const PixelStudyRoom: React.FC<PixelStudyRoomProps> = ({
   const [noteIndex, setNoteIndex] = useState<number>(0);
   const [petHeartBurst, setPetHeartBurst] = useState<boolean>(false);
   const [showMobileDeckDrawer, setShowMobileDeckDrawer] = useState<boolean>(mode === 'music');
+  const [showPlaylistDrawer, setShowPlaylistDrawer] = useState<boolean>(false);
   const [roomToast, setRoomToast] = useState<string>(
     mode === 'quest'
-      ? 'Zen Study Room · Swipe room & tap props to customize'
-      : 'Pixel Study Room · Swipe room & tap turntable, window, or pet'
+      ? 'Zen Study Room · Tap floor or Walk to move pet'
+      : 'Pixel Study Room · Tap props, theme, or floor to move pet'
   );
   const [isNativeFullscreen, setIsNativeFullscreen] = useState<boolean>(false);
   const [showSubtasksDrawer, setShowSubtasksDrawer] = useState<boolean>(false);
+  const [showExitGuardModal, setShowExitGuardModal] = useState<boolean>(false);
+  const [exitCooldownSec, setExitCooldownSec] = useState<number>(0);
+  const [showLinkForm, setShowLinkForm] = useState<boolean>(false);
+  const [roomLinkInput, setRoomLinkInput] = useState<string>('');
+  const [roomLinkError, setRoomLinkError] = useState<string | null>(null);
 
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const activeThemeId: StudyRoomThemeId =
+    roomTheme && isValidStudyRoomTheme(roomTheme) ? roomTheme : localRoomTheme;
+  const activeTheme = STUDY_ROOM_THEME_MAP[activeThemeId] || STUDY_ROOM_THEMES[0];
+
+  const homePetX = Number.parseFloat(activeTheme.hotspots.pet.left) || 28.5;
+  const homePetY = Number.parseFloat(activeTheme.hotspots.pet.top) || 76;
+
+  const [petPos, setPetPos] = useState<{ x: number; y: number }>({ x: homePetX, y: homePetY });
+  const [petTarget, setPetTarget] = useState<{ x: number; y: number } | null>(null);
+  const [petFacing, setPetFacing] = useState<'left' | 'right'>('right');
+  const [isPetWalking, setIsPetWalking] = useState<boolean>(false);
+  const [walkMarker, setWalkMarker] = useState<{ x: number; y: number } | null>(null);
+  const [walkSpotIndex, setWalkSpotIndex] = useState<number>(0);
+  const petPosRef = useRef<{ x: number; y: number }>({ x: homePetX, y: homePetY });
+  const ignoreAutoCenterScrollRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    petPosRef.current = petPos;
+  }, [petPos]);
+
+  // Reset pet to theme's resting cushion when switching room themes or opening room
+  useEffect(() => {
+    const resetPos = { x: homePetX, y: homePetY };
+    petPosRef.current = resetPos;
+    setPetPos(resetPos);
+    setPetTarget(null);
+    setIsPetWalking(false);
+    setWalkMarker(null);
+    setWalkSpotIndex(0);
+  }, [activeThemeId, homePetX, homePetY, isOpen]);
+
+  // Lock page-level browser scrollbars while the full-screen Study Room is open
+  useEffect(() => {
+    if (!isOpen || typeof document === 'undefined') return;
+    const html = document.documentElement;
+    const body = document.body;
+    const prevHtmlOverflow = html.style.overflow;
+    const prevBodyOverflow = body.style.overflow;
+    html.style.overflow = 'hidden';
+    body.style.overflow = 'hidden';
+    return () => {
+      html.style.overflow = prevHtmlOverflow;
+      body.style.overflow = prevBodyOverflow;
+    };
+  }, [isOpen]);
+
+  // Smooth frame-based walking loop toward target coordinates
+  useEffect(() => {
+    if (!isOpen || !petTarget) {
+      setIsPetWalking(false);
+      return;
+    }
+
+    let rafId = 0;
+    let lastTime = performance.now();
+    const speedPctPerSec = 26;
+
+    const step = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0.004, (now - lastTime) / 1000));
+      lastTime = now;
+
+      const cur = petPosRef.current;
+      const dx = petTarget.x - cur.x;
+      const dy = petTarget.y - cur.y;
+      const dist = Math.hypot(dx, dy);
+
+      if (Math.abs(dx) > 0.2) {
+        setPetFacing(dx < 0 ? 'left' : 'right');
+      }
+
+      if (dist <= 0.4) {
+        petPosRef.current = petTarget;
+        setPetPos(petTarget);
+        setPetTarget(null);
+        setIsPetWalking(false);
+        setWalkMarker(null);
+        return;
+      }
+
+      setIsPetWalking(true);
+      const stepDist = Math.min(dist, speedPctPerSec * dt);
+      const next = {
+        x: cur.x + (dx / dist) * stepDist,
+        y: cur.y + (dy / dist) * stepDist,
+      };
+      petPosRef.current = next;
+      setPetPos(next);
+      rafId = window.requestAnimationFrame(step);
+    };
+
+    rafId = window.requestAnimationFrame(step);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [isOpen, petTarget]);
+
+  useEffect(() => {
+    if (roomTheme && isValidStudyRoomTheme(roomTheme)) {
+      setLocalRoomTheme(roomTheme);
+    }
+  }, [roomTheme]);
+
+  useEffect(() => {
+    const onThemeSync = (e: Event) => {
+      const next = (e as CustomEvent<StudyRoomThemeId>).detail;
+      if (isValidStudyRoomTheme(next)) {
+        setLocalRoomTheme(next);
+      }
+    };
+    window.addEventListener(STUDY_ROOM_THEME_EVENT, onThemeSync);
+    return () => window.removeEventListener(STUDY_ROOM_THEME_EVENT, onThemeSync);
+  }, []);
+
+  const exitStatus = evaluateZenExitStatus({
+    zenTimerCompleted,
+    currentPhase,
+    phaseSecondsLeft,
+    activeTask,
+  });
+  const penaltyPreview = calculateZenPenaltyPreview(pet);
 
   const announce = (msg: string) => {
     setRoomToast(msg);
@@ -202,8 +320,10 @@ export const PixelStudyRoom: React.FC<PixelStudyRoomProps> = ({
     toastTimerRef.current = setTimeout(() => {
       setRoomToast(
         mode === 'quest'
-          ? `Zen Study Room · ${questConfig?.title || 'Focused Sprint'}`
-          : `Now tuned to ${activeStation.name}`
+          ? `${activeTheme.name} · ${questConfig?.title || 'Focused Sprint'}`
+          : activeStation
+          ? `${activeTheme.name} · Tuned to ${activeStation.name}`
+          : `${activeTheme.name} · Click floor or Walk to move ${pet.name}`
       );
     }, 3600);
   };
@@ -214,6 +334,24 @@ export const PixelStudyRoom: React.FC<PixelStudyRoomProps> = ({
     };
   }, []);
 
+  // Reset exit guard modal and theme drawer when room closes
+  useEffect(() => {
+    if (!isOpen) {
+      setShowExitGuardModal(false);
+      setShowThemePicker(false);
+      setExitCooldownSec(0);
+    }
+  }, [isOpen]);
+
+  // 5-second mindfulness reflection countdown before allowing an early penalized exit
+  useEffect(() => {
+    if (!showExitGuardModal || exitStatus.isDone || exitCooldownSec <= 0) return;
+    const timer = window.setInterval(() => {
+      setExitCooldownSec((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [showExitGuardModal, exitStatus.isDone, exitCooldownSec]);
+
   // On mobile portrait viewports, center the room panorama on the window, pet cushion, and turntable
   useEffect(() => {
     if (!isOpen) return;
@@ -222,7 +360,11 @@ export const PixelStudyRoom: React.FC<PixelStudyRoomProps> = ({
       const el = sceneScrollRef.current;
       if (!el || typeof window === 'undefined') return;
       if (window.innerWidth < 768 && el.scrollWidth > el.clientWidth) {
+        ignoreAutoCenterScrollRef.current = true;
         el.scrollLeft = Math.round((el.scrollWidth - el.clientWidth) * 0.3);
+        window.setTimeout(() => {
+          ignoreAutoCenterScrollRef.current = false;
+        }, 120);
       }
     }, 60);
     return () => clearTimeout(timer);
@@ -238,43 +380,141 @@ export const PixelStudyRoom: React.FC<PixelStudyRoomProps> = ({
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, [isOpen]);
 
-  // Escape key exits Study Room (when not in native fullscreen or after exiting)
+  const releaseBrowserFullscreen = () => {
+    if (typeof document !== 'undefined' && document.fullscreenElement) {
+      document.exitFullscreen?.().catch(() => {});
+    }
+  };
+
+  const triggerAttemptExit = () => {
+    playMechanicalClick(soundEnabled);
+    if (mode !== 'quest') {
+      releaseBrowserFullscreen();
+      onClose();
+      return;
+    }
+
+    if (exitStatus.reason === 'timer_complete') {
+      releaseBrowserFullscreen();
+      if (onCompleteAndExitSafely) {
+        onCompleteAndExitSafely();
+      } else {
+        onClose();
+      }
+      return;
+    }
+
+    if (exitStatus.reason === 'break_phase') {
+      releaseBrowserFullscreen();
+      if (onInterruptQuest) {
+        onInterruptQuest();
+      } else {
+        onClose();
+      }
+      return;
+    }
+
+    // Either all subtasks are done (safe exit prompt) or still in progress (commitment guard + cooldown)
+    setExitCooldownSec(exitStatus.isDone ? 0 : ZEN_EXIT_COOLDOWN_SECONDS);
+    setShowExitGuardModal(true);
+  };
+
+  // Escape key respects Zen Commitment Guard; Arrow keys walk the companion pet across the floor
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (showExitGuardModal) {
+          setShowExitGuardModal(false);
+          return;
+        }
         if (document.fullscreenElement) {
           document.exitFullscreen?.().catch(() => {});
-        } else {
-          onClose();
+          return;
         }
+        if (mode !== 'quest') {
+          onClose();
+        } else if (exitStatus.reason === 'timer_complete') {
+          if (onCompleteAndExitSafely) onCompleteAndExitSafely();
+          else onClose();
+        } else if (exitStatus.reason === 'break_phase') {
+          if (onInterruptQuest) onInterruptQuest();
+          else onClose();
+        } else {
+          setExitCooldownSec(exitStatus.isDone ? 0 : ZEN_EXIT_COOLDOWN_SECONDS);
+          setShowExitGuardModal(true);
+        }
+        return;
+      }
+
+      if (showExitGuardModal) return;
+      const targetTag = (e.target as HTMLElement | null)?.tagName;
+      if (targetTag === 'INPUT' || targetTag === 'TEXTAREA' || targetTag === 'SELECT') return;
+
+      let dx = 0;
+      let dy = 0;
+      if (e.key === 'ArrowLeft') dx = -6;
+      else if (e.key === 'ArrowRight') dx = 6;
+      else if (e.key === 'ArrowUp') dy = -4;
+      else if (e.key === 'ArrowDown') dy = 4;
+
+      if (dx !== 0 || dy !== 0) {
+        e.preventDefault();
+        setPetTarget((prev) => {
+          const base = prev || petPosRef.current;
+          const next = {
+            x: Math.min(92, Math.max(8, base.x + dx)),
+            y: Math.min(86, Math.max(66, base.y + dy)),
+          };
+          setWalkMarker(null);
+          return next;
+        });
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, onClose]);
+  }, [
+    isOpen,
+    mode,
+    showExitGuardModal,
+    exitStatus.isDone,
+    exitStatus.reason,
+    onClose,
+    onCompleteAndExitSafely,
+    onInterruptQuest,
+  ]);
 
   if (!isOpen) return null;
 
-  const skyTheme = SKY_PALETTES[sky];
   const speciesConfig = PET_SPECIES_CONFIGS[pet.id] || PET_SPECIES_CONFIGS.sprout;
   const petStage = getCurrentPetStage(pet.id, pet.level);
   const customPetSprite =
     pet.customSpriteStages?.[`stage${petStage.stage}` as keyof typeof pet.customSpriteStages];
+
+  const handleSelectTheme = (nextThemeId: StudyRoomThemeId) => {
+    playMechanicalClick(soundEnabled);
+    playChiptuneBeep(784, soundEnabled);
+    setLocalRoomTheme(nextThemeId);
+    saveStudyRoomTheme(nextThemeId);
+    onChangeRoomTheme?.(nextThemeId);
+    setShowThemePicker(false);
+    const chosen = STUDY_ROOM_THEME_MAP[nextThemeId];
+    announce(`Switched room to ${chosen.name}`);
+  };
 
   const handleCycleSky = () => {
     playMechanicalClick(soundEnabled);
     const nextIdx = (SKY_ORDER.indexOf(sky) + 1) % SKY_ORDER.length;
     const nextSky = SKY_ORDER[nextIdx];
     setSky(nextSky);
-    announce(`Window sky shifted to ${SKY_PALETTES[nextSky].label}`);
+    announce(activeTheme.labels.skyShiftToast(nextSky));
   };
 
   const handleToggleLamp = () => {
     playMechanicalClick(soundEnabled);
     setLampOn((prev) => {
       const next = !prev;
-      announce(next ? 'Warm desk lamp switched on' : 'Desk lamp dimmed for stargazing');
+      announce(next ? activeTheme.labels.lampOnToast : activeTheme.labels.lampOffToast);
       return next;
     });
   };
@@ -283,22 +523,24 @@ export const PixelStudyRoom: React.FC<PixelStudyRoomProps> = ({
     playMechanicalClick(soundEnabled);
     setFairyLightsOn((prev) => {
       const next = !prev;
-      announce(next ? 'Fairy lights twinkling' : 'Fairy lights turned off');
+      announce(next ? activeTheme.labels.lightsOnToast : activeTheme.labels.lightsOffToast);
       return next;
     });
   };
 
   const handleBrewTea = () => {
     playChiptuneBeep(587.33, soundEnabled);
-    setTeaSips((prev) => prev + 1);
-    announce(`Warm matcha brewed · Sip #${teaSips + 1} · Stay hydrated`);
+    const nextSips = teaSips + 1;
+    setTeaSips(nextSips);
+    announce(activeTheme.labels.drinkToast(nextSips));
   };
 
   const handleCycleStudyNote = () => {
     playMechanicalClick(soundEnabled);
-    const next = (noteIndex + 1) % STUDY_NOTES.length;
+    const notes = activeTheme.labels.notes;
+    const next = (noteIndex + 1) % notes.length;
     setNoteIndex(next);
-    announce(`Notebook: "${STUDY_NOTES[next]}"`);
+    announce(`Note: "${notes[next]}"`);
   };
 
   const handlePetInteract = () => {
@@ -306,12 +548,55 @@ export const PixelStudyRoom: React.FC<PixelStudyRoomProps> = ({
     setTimeout(() => playChiptuneBeep(880, soundEnabled), 90);
     setPetHeartBurst(true);
     setTimeout(() => setPetHeartBurst(false), 1200);
-    const speech = isMusicPlaying
+    const speech = isMusicPlaying && activeStation
       ? `${pet.name} sways gently to ${activeStation.name}`
       : isTimerRunning
       ? `${pet.name}: "Quiet focus mode — right here beside you!"`
-      : `${pet.name} gives your ankle a cheerful nudge!`;
+      : activeTheme.labels.petIdleSpeech(pet.name);
     announce(speech);
+  };
+
+  const handleTellPetToWalk = () => {
+    playChiptuneBeep(587.33, soundEnabled);
+    const spots = [
+      { x: 18, y: 74, msg: `${pet.name} walked over toward the window` },
+      { x: 50, y: 78, msg: `${pet.name} padded onto the center floor` },
+      { x: 74, y: 74, msg: `${pet.name} trotted over beside the desk` },
+      { x: homePetX, y: homePetY, msg: `${pet.name} returned to its cozy spot` },
+    ];
+    const nextIdx = (walkSpotIndex + 1) % spots.length;
+    const nextSpot = spots[nextIdx];
+    setWalkSpotIndex(nextIdx);
+    setWalkMarker({ x: nextSpot.x, y: nextSpot.y });
+    setPetTarget({ x: nextSpot.x, y: nextSpot.y });
+    announce(`${nextSpot.msg} · Click floor anytime to guide`);
+  };
+
+  const handleStageClickToWalk = (e: React.MouseEvent<HTMLDivElement>) => {
+    const targetEl = e.target as HTMLElement | null;
+    if (targetEl?.closest('button')) return;
+    const stageEl = stageRef.current;
+    if (!stageEl) return;
+    const rect = stageEl.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const rawX = ((e.clientX - rect.left) / rect.width) * 100;
+    const rawY = ((e.clientY - rect.top) / rect.height) * 100;
+    const x = Math.min(92, Math.max(8, rawX));
+    const y = Math.min(86, Math.max(66, rawY));
+    playChiptuneBeep(523.25, soundEnabled);
+    setWalkMarker({ x, y });
+    setPetTarget({ x, y });
+    announce(`${pet.name} is walking over!`);
+  };
+
+  const handleSceneScroll = () => {
+    if (ignoreAutoCenterScrollRef.current) return;
+    const el = sceneScrollRef.current;
+    if (!el || el.scrollWidth <= el.clientWidth + 4) return;
+    const centerPct = ((el.scrollLeft + el.clientWidth * 0.5) / el.scrollWidth) * 100;
+    const clampedX = Math.min(90, Math.max(10, centerPct));
+    setWalkMarker(null);
+    setPetTarget({ x: clampedX, y: homePetY });
   };
 
   const handleToggleNativeFullscreen = () => {
@@ -327,11 +612,42 @@ export const PixelStudyRoom: React.FC<PixelStudyRoomProps> = ({
   };
 
   const handleExitRoom = () => {
-    playMechanicalClick(soundEnabled);
-    if (typeof document !== 'undefined' && document.fullscreenElement) {
-      document.exitFullscreen?.().catch(() => {});
+    triggerAttemptExit();
+  };
+
+  const handleConfirmCompleteAndExit = () => {
+    playQuestComplete(soundEnabled);
+    setShowExitGuardModal(false);
+    releaseBrowserFullscreen();
+    if (onCompleteAndExitSafely) {
+      onCompleteAndExitSafely();
+    } else {
+      onClose();
     }
-    onClose();
+  };
+
+  const handleConfirmPenalizedExit = () => {
+    if (exitCooldownSec > 0) return;
+    setShowExitGuardModal(false);
+    releaseBrowserFullscreen();
+    if (onPenalizedExit) {
+      onPenalizedExit();
+    } else if (onInterruptQuest) {
+      onInterruptQuest();
+    } else {
+      onClose();
+    }
+  };
+
+  const handleConfirmBreakSafeExit = () => {
+    playMechanicalClick(soundEnabled);
+    setShowExitGuardModal(false);
+    releaseBrowserFullscreen();
+    if (onInterruptQuest) {
+      onInterruptQuest();
+    } else {
+      onClose();
+    }
   };
 
   const currentPhaseTotalSec = (currentPhase?.minutes || 25) * 60;
@@ -349,631 +665,427 @@ export const PixelStudyRoom: React.FC<PixelStudyRoomProps> = ({
       id="pixel-study-room-overlay"
       role="dialog"
       aria-modal="true"
-      aria-label="Interactive Pixel Study Room"
-      className="fixed inset-0 h-[100dvh] z-50 bg-[#1B1E2E] text-[#FAF8F5] flex flex-col justify-between overflow-hidden select-none"
+      aria-label={`Interactive Pixel Study Room - ${activeTheme.name}`}
+      style={{ backgroundColor: activeTheme.chrome.overlayBg }}
+      className="fixed inset-0 w-screen h-[100dvh] z-50 text-[#FAF8F5] overflow-hidden select-none transition-colors duration-300"
     >
       {/* ===================================================================== */}
-      {/* 1. TOP FLOATING ROOM CONTROLS HUD (Unobstructed above mobile scene)   */}
-      {/* ===================================================================== */}
-      <header className="relative z-20 shrink-0 px-3 pt-[max(0.65rem,env(safe-area-inset-top))] pb-2 sm:p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 bg-[#16192C]/95 md:bg-transparent md:bg-gradient-to-b md:from-[#16192C]/90 md:via-[#16192C]/65 md:to-transparent border-b border-[#FAF8F5]/10 md:border-b-0">
-        <div className="flex items-center justify-between gap-2 min-w-0 sm:flex-1">
-          <div className="min-w-0 flex-1 space-y-0.5">
-            <div className="flex items-center gap-2 font-mono text-xs sm:text-sm font-bold text-[#FAF8F5]">
-              <span className="inline-block w-2 h-2 rounded-full bg-[#7FB685] shrink-0" />
-              <span className="truncate">
-                {mode === 'quest' ? 'Zen Study Room' : 'Pixel Study Room'}
-              </span>
-            </div>
-            <p className="font-mono text-[11px] text-[#CADBFB] truncate">{roomToast}</p>
-          </div>
-
-          <button
-            type="button"
-            onClick={handleExitRoom}
-            className="sm:hidden pixel-btn min-h-[44px] px-3 py-1.5 bg-[#FAF8F5] hover:bg-[#F2EFE9] border-2 border-[#2D3142] rounded-lg font-mono text-xs font-bold text-[#2D3142] inline-flex items-center gap-1 pixel-shadow-sm shrink-0"
-          >
-            <X className="w-4 h-4 shrink-0" />
-            <span>{mode === 'quest' ? 'Exit Zen' : 'Exit'}</span>
-          </button>
-        </div>
-
-        {/* Interactive Atmosphere Controls (44px mobile touch targets) */}
-        <div className="grid grid-cols-4 sm:flex sm:flex-wrap items-center gap-1.5 sm:gap-2">
-          <button
-            type="button"
-            id="room-sky-btn"
-            onClick={handleCycleSky}
-            className="pixel-btn min-h-[44px] sm:min-h-[40px] px-2 sm:px-2.5 py-1.5 bg-[#24283F]/90 hover:bg-[#313757] border border-[#FAF8F5]/35 rounded-lg font-mono text-[11px] font-bold text-[#FAF8F5] inline-flex items-center justify-center gap-1 min-w-0"
-          >
-            <SunMoon className="w-3.5 h-3.5 text-[#F8C390] shrink-0" />
-            <span className="truncate">{skyTheme.label}</span>
-          </button>
-
-          <button
-            type="button"
-            id="room-lamp-btn"
-            onClick={handleToggleLamp}
-            className={`pixel-btn min-h-[44px] sm:min-h-[40px] px-2 sm:px-2.5 py-1.5 border rounded-lg font-mono text-[11px] font-bold inline-flex items-center justify-center gap-1 ${
-              lampOn
-                ? 'bg-[#F8C390] text-[#2D3142] border-[#2D3142]'
-                : 'bg-[#24283F]/90 text-[#FAF8F5] border-[#FAF8F5]/35 hover:bg-[#313757]'
-            }`}
-          >
-            <LampDesk className="w-3.5 h-3.5 shrink-0" />
-            <span>Lamp</span>
-          </button>
-
-          <button
-            type="button"
-            id="room-lights-btn"
-            onClick={handleToggleFairyLights}
-            className={`pixel-btn min-h-[44px] sm:min-h-[40px] px-2 sm:px-2.5 py-1.5 border rounded-lg font-mono text-[11px] font-bold inline-flex items-center justify-center gap-1 ${
-              fairyLightsOn
-                ? 'bg-[#CADBFB] text-[#2D3142] border-[#2D3142]'
-                : 'bg-[#24283F]/90 text-[#FAF8F5] border-[#FAF8F5]/35 hover:bg-[#313757]'
-            }`}
-          >
-            <Sparkles className="w-3.5 h-3.5 shrink-0" />
-            <span>Lights</span>
-          </button>
-
-          <button
-            type="button"
-            id="room-rain-btn"
-            onClick={() => {
-              playMechanicalClick(soundEnabled);
-              onToggleAmbient();
-              announce(ambientNoise ? 'Window rain cleared' : 'Soft rain outside window');
-            }}
-            className={`pixel-btn min-h-[44px] sm:min-h-[40px] px-2 sm:px-2.5 py-1.5 border rounded-lg font-mono text-[11px] font-bold inline-flex items-center justify-center gap-1 ${
-              ambientNoise
-                ? 'bg-[#7FB685] text-[#2D3142] border-[#2D3142]'
-                : 'bg-[#24283F]/90 text-[#FAF8F5] border-[#FAF8F5]/35 hover:bg-[#313757]'
-            }`}
-          >
-            <CloudRain className="w-3.5 h-3.5 shrink-0" />
-            <span>Rain</span>
-          </button>
-
-          <button
-            type="button"
-            id="room-native-fullscreen-btn"
-            onClick={handleToggleNativeFullscreen}
-            title={isNativeFullscreen ? 'Exit browser fullscreen' : 'Expand browser fullscreen'}
-            aria-label={isNativeFullscreen ? 'Exit browser fullscreen' : 'Enter browser fullscreen'}
-            className="hidden sm:inline-flex pixel-btn min-h-[40px] min-w-[40px] px-2.5 py-1.5 bg-[#24283F]/90 hover:bg-[#313757] border border-[#FAF8F5]/35 rounded-lg text-[#FAF8F5] items-center justify-center"
-          >
-            {isNativeFullscreen ? (
-              <Minimize2 className="w-4 h-4" />
-            ) : (
-              <Maximize2 className="w-4 h-4" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            id="exit-study-room-btn"
-            onClick={handleExitRoom}
-            className="hidden sm:inline-flex pixel-btn min-h-[40px] px-3 py-1.5 bg-[#FAF8F5] hover:bg-[#F2EFE9] border-2 border-[#2D3142] rounded-lg font-mono text-xs font-bold text-[#2D3142] items-center gap-1.5 pixel-shadow-sm"
-          >
-            <X className="w-4 h-4" />
-            <span>{mode === 'quest' ? 'Exit Zen' : 'Exit Room'}</span>
-          </button>
-        </div>
-      </header>
-
-      {/* ===================================================================== */}
-      {/* 2. INTERACTIVE PIXEL ART ROOM SCENE (Pannable stage on mobile; full-bleed on md+) */}
+      {/* 1. FULL-SCREEN INTERACTIVE PIXEL ART ROOM SCENE (Edge-to-edge 100%)   */}
       {/* ===================================================================== */}
       <div
-        className="relative flex-1 min-h-0 md:flex-none md:absolute md:inset-0 md:z-0 bg-[#161928]"
-        style={{ containerType: 'size' }}
+        style={{ backgroundColor: activeTheme.chrome.stageBg, containerType: 'size' }}
+        className="absolute inset-0 w-full h-full z-0 overflow-hidden transition-colors duration-300"
       >
         <div
           ref={sceneScrollRef}
-          className="w-full h-full overflow-x-auto overflow-y-auto md:overflow-hidden touch-auto no-scrollbar flex items-start md:items-center md:justify-center"
+          onScroll={handleSceneScroll}
+          className="w-full h-full overflow-x-auto overflow-y-hidden md:overflow-hidden touch-pan-x no-scrollbar flex items-center md:justify-center"
         >
           <div
-            className="relative shrink-0"
-            style={{
-              width: 'max(100cqw, 177.78cqh)',
-              height: 'max(100cqh, 56.25cqw)',
-            }}
+            ref={stageRef}
+            onClick={handleStageClickToWalk}
+            title={`Click anywhere on the floor to tell ${pet.name} to walk there`}
+            className="study-room-stage relative shrink-0 cursor-pointer"
           >
-          <svg
-            viewBox="0 0 320 180"
-            preserveAspectRatio="none"
-            shapeRendering="crispEdges"
-            className="w-full h-full block"
-            aria-hidden="true"
-          >
-            <defs>
-              <linearGradient id="studyRoomSkyGrad" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor={skyTheme.skyTop} />
-                <stop offset="100%" stopColor={skyTheme.skyBottom} />
-              </linearGradient>
-              <linearGradient id="lampConeGrad" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#FFE19C" stopOpacity="0.48" />
-                <stop offset="100%" stopColor="#F4A261" stopOpacity="0.06" />
-              </linearGradient>
-              <clipPath id="windowGlassClip">
-                <rect x="30" y="28" width="68" height="62" />
-              </clipPath>
-            </defs>
+            {activeTheme.renderScene({
+              sky,
+              lampOn,
+              lightsOn: fairyLightsOn,
+              ambientNoise,
+              showVinyl,
+              isMusicPlaying,
+              idPrefix: 'main',
+            })}
 
-            {/* BACK WALL */}
-            <rect x="0" y="0" width="320" height="132" fill={skyTheme.wallTint} />
-            {/* Subtle warm wallpaper paneling when lamp is on */}
-            {lampOn && (
-              <rect x="0" y="0" width="320" height="132" fill="#F8C390" opacity="0.1" />
-            )}
-            {/* Subtle vertical plank texture */}
-            <rect x="14" y="0" width="1" height="132" fill="#202336" opacity="0.28" />
-            <rect x="122" y="0" width="1" height="132" fill="#202336" opacity="0.28" />
-            <rect x="218" y="0" width="1" height="132" fill="#202336" opacity="0.28" />
-            <rect x="302" y="0" width="1" height="132" fill="#202336" opacity="0.28" />
-            {/* Wall baseboard */}
-            <rect x="0" y="124" width="320" height="8" fill="#5E4639" />
-            <rect x="0" y="124" width="320" height="2" fill="#816350" />
-            <rect x="0" y="131" width="320" height="1" fill="#2D3142" />
-
-            {/* WOODEN FLOOR */}
-            <rect x="0" y="132" width="320" height="48" fill={skyTheme.floorTint} />
-            {lampOn && (
-              <rect x="0" y="132" width="320" height="48" fill="#F4A261" opacity="0.08" />
-            )}
-            <rect x="0" y="142" width="320" height="1" fill="#2D3142" opacity="0.35" />
-            <rect x="0" y="153" width="320" height="1" fill="#2D3142" opacity="0.35" />
-            <rect x="0" y="165" width="320" height="1" fill="#2D3142" opacity="0.35" />
-            {/* Floor board joins */}
-            <rect x="52" y="132" width="1" height="10" fill="#2D3142" opacity="0.3" />
-            <rect x="148" y="143" width="1" height="10" fill="#2D3142" opacity="0.3" />
-            <rect x="94" y="154" width="1" height="11" fill="#2D3142" opacity="0.3" />
-            <rect x="242" y="143" width="1" height="10" fill="#2D3142" opacity="0.3" />
-
-            {/* WOVEN STUDY RUG */}
-            <rect x="46" y="144" width="128" height="26" fill="#E6DDD0" />
-            <rect x="48" y="146" width="124" height="22" fill="#CADBFB" opacity="0.65" />
-            <rect x="52" y="149" width="116" height="16" fill="#7FB685" opacity="0.55" />
-            <rect x="46" y="144" width="128" height="1" fill="#2D3142" />
-            <rect x="46" y="169" width="128" height="1" fill="#2D3142" />
-            {/* Rug tassels */}
-            <rect x="43" y="146" width="3" height="2" fill="#FAF8F5" />
-            <rect x="43" y="151" width="3" height="2" fill="#FAF8F5" />
-            <rect x="43" y="156" width="3" height="2" fill="#FAF8F5" />
-            <rect x="43" y="161" width="3" height="2" fill="#FAF8F5" />
-            <rect x="43" y="166" width="3" height="2" fill="#FAF8F5" />
-            <rect x="174" y="146" width="3" height="2" fill="#FAF8F5" />
-            <rect x="174" y="151" width="3" height="2" fill="#FAF8F5" />
-            <rect x="174" y="156" width="3" height="2" fill="#FAF8F5" />
-            <rect x="174" y="161" width="3" height="2" fill="#FAF8F5" />
-            <rect x="174" y="166" width="3" height="2" fill="#FAF8F5" />
-
-            {/* =============================================================== */}
-            {/* WINDOW WITH DYNAMIC SKY & ANIMATED RAIN                         */}
-            {/* =============================================================== */}
-            {/* Window outer frame */}
-            <rect x="25" y="23" width="78" height="72" fill="#2D3142" />
-            <rect x="27" y="25" width="74" height="68" fill="#8B6851" />
-            <rect x="29" y="27" width="70" height="64" fill="#2D3142" />
-
-            {/* Sky Glass Scene */}
-            <g clipPath="url(#windowGlassClip)">
-              <rect x="30" y="28" width="68" height="62" fill="url(#studyRoomSkyGrad)" />
-
-              {/* Stars at night / twilight */}
-              {skyTheme.showStars && (
-                <g>
-                  <rect x="36" y="34" width="2" height="2" fill="#FAF8F5" className="pixel-twinkle-slow" />
-                  <rect x="48" y="42" width="1" height="1" fill="#FFE6A7" />
-                  <rect x="59" y="32" width="2" height="2" fill="#CADBFB" className="pixel-twinkle-offset" />
-                  <rect x="74" y="48" width="1" height="1" fill="#FAF8F5" />
-                  <rect x="88" y="37" width="2" height="2" fill="#FFE6A7" className="pixel-twinkle-slow" />
-                  <rect x="42" y="57" width="1" height="1" fill="#CADBFB" />
-                </g>
-              )}
-
-              {/* Celestial body */}
-              {skyTheme.celestial === 'crescent' && (
-                <g>
-                  <rect x="78" y="33" width="9" height="9" fill="#FFF3C4" />
-                  <rect x="81" y="33" width="6" height="6" fill={skyTheme.skyTop} />
-                </g>
-              )}
-              {skyTheme.celestial === 'fullmoon' && (
-                <g>
-                  <rect x="76" y="33" width="10" height="10" fill="#FAF8F5" />
-                  <rect x="78" y="35" width="2" height="2" fill="#DCE4F7" />
-                  <rect x="82" y="39" width="2" height="2" fill="#DCE4F7" />
-                </g>
-              )}
-              {skyTheme.celestial === 'sunset' && (
-                <g>
-                  <rect x="54" y="64" width="20" height="10" fill="#F8C390" />
-                  <rect x="33" y="45" width="18" height="4" fill="#F4A261" opacity="0.6" />
-                  <rect x="68" y="39" width="20" height="4" fill="#E8998D" opacity="0.6" />
-                </g>
-              )}
-              {skyTheme.celestial === 'sunbeams' && (
-                <g>
-                  <rect x="77" y="33" width="11" height="11" fill="#FFF3B0" />
-                  <rect x="34" y="41" width="18" height="5" fill="#FAF8F5" opacity="0.85" />
-                  <rect x="38" y="38" width="10" height="3" fill="#FAF8F5" opacity="0.85" />
-                  <rect x="62" y="52" width="20" height="5" fill="#FAF8F5" opacity="0.7" />
-                </g>
-              )}
-
-              {/* Distant pixel rooftops / silhouette */}
-              <rect x="30" y="75" width="18" height="15" fill="#20253A" />
-              <rect x="46" y="70" width="22" height="20" fill="#1B2034" />
-              <rect x="51" y="74" width="3" height="3" fill="#F8C390" opacity="0.85" />
-              <rect x="57" y="74" width="3" height="3" fill="#F8C390" opacity="0.85" />
-              <rect x="68" y="77" width="30" height="13" fill="#20253A" />
-              {/* Distant cypress trees */}
-              <rect x="34" y="69" width="6" height="6" fill="#355843" />
-              <rect x="82" y="71" width="8" height="6" fill="#355843" />
-
-              {/* Animated pixel rain outside when ambientNoise is ON */}
-              {ambientNoise && (
-                <g>
-                  {RAIN_DROPS.map((drop, i) => (
-                    <rect
-                      key={i}
-                      x={drop.x}
-                      y="26"
-                      width="1"
-                      height={drop.h}
-                      fill="#CADBFB"
-                      className="pixel-rain-drop"
-                      style={{ animationDelay: drop.delay }}
-                    />
-                  ))}
-                </g>
-              )}
-            </g>
-
-            {/* Window mullions (crossbars) */}
-            <rect x="63" y="28" width="2" height="62" fill="#8B6851" />
-            <rect x="30" y="58" width="68" height="2" fill="#8B6851" />
-            {/* Cozy Sage Window Curtains */}
-            <rect x="29" y="27" width="8" height="64" fill="#7FB685" />
-            <rect x="35" y="27" width="2" height="64" fill="#5A8C61" />
-            <rect x="91" y="27" width="8" height="64" fill="#7FB685" />
-            <rect x="91" y="27" width="2" height="64" fill="#5A8C61" />
-            {/* Curtain rod */}
-            <rect x="21" y="21" width="86" height="2" fill="#2D3142" />
-            {/* Window sill + mini succulent */}
-            <rect x="22" y="94" width="84" height="5" fill="#A67C5E" />
-            <rect x="22" y="98" width="84" height="2" fill="#2D3142" />
-            <rect x="42" y="88" width="7" height="6" fill="#E08B5E" />
-            <rect x="43" y="83" width="5" height="5" fill="#7FB685" />
-            <rect x="45" y="81" width="2" height="2" fill="#A3CFAB" />
-
-            {/* =============================================================== */}
-            {/* FAIRY LIGHTS GARLAND (Click to toggle)                          */}
-            {/* =============================================================== */}
-            <path
-              d="M 10 10 Q 80 26 160 12 Q 240 26 310 10"
-              fill="none"
-              stroke="#2D3142"
-              strokeWidth="1.5"
-            />
-            {[
-              { x: 24, y: 15, cls: 'pixel-twinkle-slow', c: '#FFE599' },
-              { x: 56, y: 20, cls: 'pixel-twinkle-offset', c: '#F8C390' },
-              { x: 92, y: 21, cls: 'pixel-twinkle-slow', c: '#CADBFB' },
-              { x: 128, y: 16, cls: 'pixel-twinkle-offset', c: '#FFE599' },
-              { x: 164, y: 13, cls: 'pixel-twinkle-slow', c: '#A3CFAB' },
-              { x: 200, y: 18, cls: 'pixel-twinkle-offset', c: '#FFE599' },
-              { x: 238, y: 21, cls: 'pixel-twinkle-slow', c: '#F8C390' },
-              { x: 274, y: 18, cls: 'pixel-twinkle-offset', c: '#CADBFB' },
-              { x: 300, y: 13, cls: 'pixel-twinkle-slow', c: '#FFE599' },
-            ].map((bulb, i) => (
-              <g key={i}>
-                <rect
-                  x={bulb.x}
-                  y={bulb.y}
-                  width="3"
-                  height="4"
-                  fill={fairyLightsOn ? bulb.c : '#4C5069'}
-                  className={fairyLightsOn ? bulb.cls : undefined}
-                />
-                {fairyLightsOn && (
-                  <rect
-                    x={bulb.x - 1}
-                    y={bulb.y - 1}
-                    width="5"
-                    height="6"
-                    fill={bulb.c}
-                    opacity="0.25"
-                    className={bulb.cls}
-                  />
-                )}
-              </g>
-            ))}
-
-            {/* =============================================================== */}
-            {/* FLOATING BOOKSHELF & TRAILING IVY (Right-Center Wall)           */}
-            {/* =============================================================== */}
-            {/* Shelf plank */}
-            <rect x="132" y="48" width="84" height="4" fill="#8B6851" />
-            <rect x="132" y="52" width="84" height="2" fill="#2D3142" />
-            <rect x="142" y="54" width="3" height="5" fill="#2D3142" />
-            <rect x="202" y="54" width="3" height="5" fill="#2D3142" />
-            {/* Pixel books */}
-            <rect x="137" y="34" width="6" height="14" fill="#7FB685" />
-            <rect x="143" y="32" width="5" height="16" fill="#CADBFB" />
-            <rect x="148" y="36" width="6" height="12" fill="#F4A261" />
-            <rect x="154" y="35" width="5" height="13" fill="#FAF8F5" />
-            <rect x="160" y="37" width="6" height="11" fill="#E08B5E" />
-            {/* Leaning book */}
-            <rect x="167" y="39" width="4" height="9" fill="#9CB4DD" />
-            {/* Small clock / cassette trinket */}
-            <rect x="176" y="38" width="12" height="10" fill="#FAF8F5" />
-            <rect x="178" y="40" width="8" height="6" fill="#2D3142" />
-            <rect x="180" y="42" width="4" height="2" fill="#7FB685" />
-            {/* Potted hanging vine */}
-            <rect x="195" y="39" width="12" height="9" fill="#D98A63" />
-            <rect x="194" y="37" width="14" height="3" fill="#E8A07D" />
-            <rect x="196" y="32" width="10" height="6" fill="#5A8C61" />
-            <rect x="198" y="30" width="6" height="4" fill="#7FB685" />
-            <rect x="205" y="42" width="3" height="10" fill="#7FB685" />
-            <rect x="207" y="50" width="3" height="9" fill="#5A8C61" />
-
-            {/* =============================================================== */}
-            {/* CORKBOARD WITH NOTES & CALENDAR (Far Right Wall)                */}
-            {/* =============================================================== */}
-            <rect x="234" y="34" width="62" height="42" fill="#2D3142" />
-            <rect x="236" y="36" width="58" height="38" fill="#8B6851" />
-            <rect x="238" y="38" width="54" height="34" fill="#D6A97A" />
-            {/* Sticky notes */}
-            <rect x="242" y="42" width="14" height="13" fill="#FFF3B0" />
-            <rect x="248" y="41" width="2" height="2" fill="#BA1A1A" />
-            <rect x="244" y="46" width="9" height="1" fill="#2D3142" opacity="0.5" />
-            <rect x="244" y="49" width="7" height="1" fill="#2D3142" opacity="0.5" />
-
-            <rect x="260" y="44" width="14" height="14" fill="#CADBFB" />
-            <rect x="266" y="43" width="2" height="2" fill="#35693F" />
-            <rect x="262" y="49" width="9" height="1" fill="#2D3142" opacity="0.5" />
-            <rect x="262" y="52" width="8" height="1" fill="#2D3142" opacity="0.5" />
-
-            <rect x="246" y="58" width="16" height="10" fill="#FAF8F5" />
-            <rect x="246" y="58" width="16" height="3" fill="#7FB685" />
-
-            <rect x="277" y="43" width="11" height="16" fill="#F8C390" />
-            <rect x="279" y="47" width="7" height="6" fill="#7FB685" />
-
-            {/* =============================================================== */}
-            {/* OAK STUDY DESK & CHAIR                                          */}
-            {/* =============================================================== */}
-            {/* Desk shadow on floor */}
-            <rect x="122" y="148" width="166" height="4" fill="#202336" opacity="0.35" />
-
-            {/* Wooden Study Chair tucked gently behind/left of desk */}
-            <rect x="164" y="92" width="28" height="22" fill="#A67C5E" />
-            <rect x="166" y="94" width="24" height="8" fill="#8B6851" />
-            <rect x="162" y="114" width="32" height="5" fill="#7FB685" />
-            <rect x="166" y="119" width="3" height="24" fill="#5E4639" />
-            <rect x="187" y="119" width="3" height="24" fill="#5E4639" />
-
-            {/* Desk legs & drawers */}
-            <rect x="124" y="109" width="7" height="40" fill="#6E4E3B" />
-            <rect x="276" y="109" width="7" height="40" fill="#6E4E3B" />
-            {/* Right side drawer cabinet */}
-            <rect x="240" y="109" width="37" height="36" fill="#8B6851" />
-            <rect x="242" y="112" width="33" height="9" fill="#A67C5E" />
-            <rect x="255" y="116" width="7" height="2" fill="#FAF8F5" />
-            <rect x="242" y="124" width="33" height="9" fill="#A67C5E" />
-            <rect x="255" y="128" width="7" height="2" fill="#FAF8F5" />
-            <rect x="242" y="136" width="33" height="7" fill="#A67C5E" />
-
-            {/* Main Desktop Plank */}
-            <rect x="118" y="103" width="168" height="7" fill="#B58969" />
-            <rect x="118" y="103" width="168" height="2" fill="#CEA384" />
-            <rect x="118" y="109" width="168" height="2" fill="#2D3142" />
-
-            {/* WARM DESK LAMP + LIGHT CONE */}
-            {lampOn && (
-              <polygon
-                points="250,78 264,78 292,106 218,106"
-                fill="url(#lampConeGrad)"
+            {/* WALK DESTINATION WAYPOINT MARKER */}
+            {walkMarker && isPetWalking && (
+              <span
+                aria-hidden="true"
+                style={{ left: `${walkMarker.x}%`, top: `${walkMarker.y + 4}%` }}
+                className="absolute -translate-x-1/2 -translate-y-1/2 w-5 h-2.5 rounded-full border-2 border-[#FAF8F5]/80 bg-[#7FB685]/45 animate-ping pointer-events-none"
               />
             )}
-            {/* Lamp base & arm */}
-            <rect x="255" y="100" width="14" height="3" fill="#2D3142" />
-            <rect x="261" y="83" width="3" height="17" fill="#5E6478" />
-            <rect x="254" y="75" width="9" height="8" fill="#5E6478" />
-            {/* Lamp shade */}
-            <polygon points="247,78 263,78 259,70 251,70" fill={lampOn ? '#F8C390' : '#A8B0C2'} />
-            <rect x="251" y="78" width="8" height="2" fill={lampOn ? '#FFF3B0' : '#7B8296'} />
 
-            {/* OPEN STUDY NOTEBOOK & PEN */}
-            <rect x="166" y="98" width="32" height="6" fill="#FAF8F5" />
-            <rect x="166" y="103" width="32" height="1" fill="#2D3142" />
-            <rect x="181" y="98" width="2" height="6" fill="#CADBFB" />
-            <rect x="169" y="100" width="9" height="1" fill="#2D3142" opacity="0.45" />
-            <rect x="185" y="100" width="10" height="1" fill="#2D3142" opacity="0.45" />
-            {/* Fountain pen */}
-            <rect x="200" y="101" width="8" height="2" fill="#35693F" />
-
-            {/* STEAMING MATCHA / TEA MUG */}
-            <rect x="208" y="94" width="9" height="9" fill="#FAF8F5" />
-            <rect x="209" y="95" width="7" height="2" fill="#7FB685" />
-            <rect x="217" y="96" width="3" height="5" fill="#FAF8F5" />
-            <rect x="217" y="97" width="2" height="3" fill={skyTheme.wallTint} />
-            {/* Animated pixel steam puffs */}
-            <g className="pixel-steam-1">
-              <rect x="210" y="89" width="2" height="3" fill="#FAF8F5" />
-              <rect x="212" y="87" width="2" height="2" fill="#FAF8F5" />
-            </g>
-            <g className="pixel-steam-2">
-              <rect x="214" y="88" width="2" height="3" fill="#CADBFB" />
-            </g>
-
-            {/* INTERACTIVE DESK PIXEL VINYL TURNTABLE (Optional) */}
-            {showVinyl && (
-              <g>
-                {/* Turntable wood/cream plinth */}
-                <rect x="124" y="92" width="34" height="11" fill="#F2EFE9" />
-                <rect x="124" y="92" width="34" height="2" fill="#FAF8F5" />
-                <rect x="124" y="101" width="34" height="2" fill="#2D3142" />
-                {/* Vinyl disc platter */}
-                <rect x="128" y="87" width="22" height="5" fill="#2D3142" />
-                <rect
-                  x="130"
-                  y="88"
-                  width="18"
-                  height="2"
-                  fill={activeStation.id === 'sp-deepfocus' ? '#CADBFB' : '#F4A261'}
-                />
-                {/* Center spindle */}
-                <rect x="138" y="85" width="2" height="3" fill="#FAF8F5" />
-                {/* Tonearm */}
-                <rect x="152" y="88" width="3" height="4" fill="#2D3142" />
-                <rect
-                  x={isMusicPlaying ? 144 : 153}
-                  y="88"
-                  width={isMusicPlaying ? 9 : 2}
-                  height="2"
-                  fill="#7FB685"
-                />
-                {/* Power LED */}
-                <rect
-                  x="127"
-                  y="96"
-                  width="2"
-                  height="2"
-                  fill={isMusicPlaying ? '#7FB685' : '#F4A261'}
-                />
-
-                {/* Floating music notes while Spotify audio is playing */}
-                {isMusicPlaying && (
-                  <g>
-                    <g className="pixel-note-1">
-                      <rect x="134" y="75" width="2" height="6" fill="#CADBFB" />
-                      <rect x="134" y="75" width="5" height="2" fill="#CADBFB" />
-                      <rect x="132" y="80" width="3" height="2" fill="#CADBFB" />
-                    </g>
-                    <g className="pixel-note-2">
-                      <rect x="145" y="71" width="2" height="6" fill="#F8C390" />
-                      <rect x="145" y="71" width="4" height="2" fill="#F8C390" />
-                      <rect x="143" y="76" width="3" height="2" fill="#F8C390" />
-                    </g>
-                  </g>
-                )}
-              </g>
-            )}
-
-            {/* LARGE FLOOR POT PLANT (Left Corner) */}
-            <rect x="10" y="127" width="16" height="14" fill="#D98A63" />
-            <rect x="8" y="124" width="20" height="4" fill="#E8A07D" />
-            <rect x="14" y="110" width="4" height="14" fill="#46724D" />
-            <rect x="7" y="106" width="10" height="8" fill="#7FB685" />
-            <rect x="16" y="101" width="12" height="9" fill="#5A8C61" />
-            <rect x="11" y="96" width="9" height="7" fill="#A3CFAB" />
-
-            {/* FLOOR CUSHION FOR COMPANION PET */}
-            <rect x="72" y="150" width="38" height="9" fill="#F8C390" />
-            <rect x="74" y="148" width="34" height="4" fill="#FCE0BE" />
-            <rect x="72" y="158" width="38" height="2" fill="#2D3142" />
-          </svg>
-
-          {/* COMPANION PET SPRITE PLACED ON FLOOR CUSHION */}
-          <button
-            type="button"
-            id="study-room-pet-hotspot"
-            onClick={handlePetInteract}
-            title={`Pat ${pet.name} (${speciesConfig.defaultName})`}
-            aria-label={`Interact with companion ${pet.name}`}
-            style={{ left: '28.5%', top: '76%' }}
-            className="absolute -translate-x-1/2 -translate-y-1/2 w-20 h-20 sm:w-24 sm:h-24 flex items-center justify-center rounded-xl cursor-pointer hover:scale-105 active:scale-95 transition-transform focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FAF8F5] group"
-          >
-            {petHeartBurst && (
-              <span className="absolute -top-3 left-1/2 -translate-x-1/2 flex items-center gap-1 px-2 py-0.5 bg-[#F8C390] border border-[#2D3142] rounded-xs font-mono text-[10px] font-bold text-[#2D3142] animate-bounce pointer-events-none">
-                <Heart className="w-3 h-3 fill-[#8E4E14] text-[#8E4E14]" />
-                <span>{pet.name}</span>
-              </span>
-            )}
-            <div className="w-16 h-16 sm:w-20 sm:h-20 flex items-center justify-center [&>svg]:w-full [&>svg]:h-full [&>img]:w-full [&>img]:h-full filter drop-shadow-[2px_2px_0px_rgba(22,25,40,0.65)]">
-              {customPetSprite ? (
-                <img
-                  src={customPetSprite}
-                  alt={pet.name}
-                  className="w-full h-full object-contain"
-                  style={{ imageRendering: 'pixelated' }}
-                />
-              ) : (
-                petStage.renderSprite({
-                  isFocusActive: isTimerRunning || isMusicPlaying,
-                  mood: isTimerRunning ? 'focusing' : pet.mood,
-                  level: pet.level,
-                })
-              )}
-            </div>
-          </button>
-
-          {/* INTERACTIVE IN-SCENE HOTSPOT BUTTONS (ALIGNED OVER PIXEL PROPS) */}
-          <button
-            type="button"
-            id="study-room-window-hotspot"
-            onClick={handleCycleSky}
-            title="Cycle window time of day"
-            aria-label="Window sky cycle"
-            style={{ left: '8%', top: '13%', width: '24%', height: '40%' }}
-            className="absolute cursor-pointer rounded-md hover:ring-2 hover:ring-[#CADBFB]/70 focus-visible:ring-2 focus-visible:ring-[#FAF8F5] transition-all"
-          />
-          {showVinyl && (
+            {/* COMPANION PET SPRITE (Walks on mobile pan & when commanded on laptop) */}
             <button
               type="button"
-              id="study-room-turntable-hotspot"
-              onClick={() => {
-                onToggleMusic();
-                announce(isMusicPlaying ? 'Vinyl paused' : `Spinning ${activeStation.name}`);
+              id="study-room-pet-hotspot"
+              onClick={(e) => {
+                e.stopPropagation();
+                handlePetInteract();
               }}
-              title={isMusicPlaying ? 'Pause Spotify vinyl' : 'Spin Spotify vinyl'}
-              aria-label="Desk vinyl turntable"
-              style={{ left: '38.5%', top: '46.5%', width: '11.5%', height: '11.5%' }}
+              title={`Pat ${pet.name} (${speciesConfig.defaultName}) · Click floor to move`}
+              aria-label={`Interact with companion ${pet.name}`}
+              style={{ left: `${petPos.x}%`, top: `${petPos.y}%` }}
+              className="absolute -translate-x-1/2 -translate-y-1/2 w-[9.5%] aspect-square min-w-[68px] flex items-center justify-center rounded-xl cursor-pointer hover:scale-105 active:scale-95 transition-transform focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FAF8F5] group z-10"
+            >
+              {petHeartBurst && (
+                <span className="absolute -top-3 left-1/2 -translate-x-1/2 flex items-center gap-1 px-2 py-0.5 bg-[#F8C390] border border-[#2D3142] rounded-xs font-mono text-[10px] font-bold text-[#2D3142] animate-bounce pointer-events-none">
+                  <Heart className="w-3 h-3 fill-[#8E4E14] text-[#8E4E14]" />
+                  <span>{pet.name}</span>
+                </span>
+              )}
+              <span
+                aria-hidden="true"
+                className="absolute bottom-[8%] left-1/2 -translate-x-1/2 w-[58%] h-[12%] rounded-full bg-black/30 pointer-events-none"
+              />
+              <div
+                style={{
+                  transform: petFacing === 'left' ? 'scaleX(-1)' : 'scaleX(1)',
+                }}
+                className="w-[82%] h-[82%] flex items-center justify-center transition-transform duration-150"
+              >
+                <div
+                  className={`w-full h-full flex items-center justify-center [&>svg]:w-full [&>svg]:h-full [&>img]:w-full [&>img]:h-full filter drop-shadow-[2px_2px_0px_rgba(22,25,40,0.65)] ${
+                    isPetWalking ? 'pixel-pet-walk' : ''
+                  }`}
+                >
+                  {customPetSprite ? (
+                    <img
+                      src={customPetSprite}
+                      alt={pet.name}
+                      className="w-full h-full object-contain"
+                      style={{ imageRendering: 'pixelated' }}
+                    />
+                  ) : (
+                    petStage.renderSprite({
+                      isFocusActive: isTimerRunning || isMusicPlaying,
+                      mood: isTimerRunning ? 'focusing' : pet.mood,
+                      level: pet.level,
+                    })
+                  )}
+                </div>
+              </div>
+            </button>
+
+            {/* INTERACTIVE IN-SCENE HOTSPOT BUTTONS (ALIGNED PER THEME) */}
+            <button
+              type="button"
+              id="study-room-window-hotspot"
+              onClick={handleCycleSky}
+              title={activeTheme.labels.windowTitle}
+              aria-label="Window sky cycle"
+              style={activeTheme.hotspots.window}
+              className="absolute cursor-pointer rounded-md hover:ring-2 hover:ring-[#CADBFB]/70 focus-visible:ring-2 focus-visible:ring-[#FAF8F5] transition-all"
+            />
+            {showVinyl && (
+              <button
+                type="button"
+                id="study-room-turntable-hotspot"
+                onClick={() => {
+                  onToggleMusic();
+                  announce(
+                    isMusicPlaying
+                      ? 'Vinyl paused'
+                      : activeStation
+                      ? `Spinning ${activeStation.name}`
+                      : 'Paste a Spotify link below to spin'
+                  );
+                }}
+                title={isMusicPlaying ? 'Pause Spotify vinyl' : 'Spin Spotify vinyl'}
+                aria-label="Desk vinyl turntable"
+                style={activeTheme.hotspots.vinyl}
+                className="absolute cursor-pointer rounded-md hover:ring-2 hover:ring-[#7FB685]/80 focus-visible:ring-2 focus-visible:ring-[#FAF8F5] transition-all"
+              />
+            )}
+            <button
+              type="button"
+              id="study-room-notebook-hotspot"
+              onClick={handleCycleStudyNote}
+              title={activeTheme.labels.notebookTitle}
+              aria-label={activeTheme.labels.notebookAriaLabel}
+              style={activeTheme.hotspots.notebook}
+              className="absolute cursor-pointer rounded-md hover:ring-2 hover:ring-[#FAF8F5]/75 focus-visible:ring-2 focus-visible:ring-[#FAF8F5] transition-all"
+            />
+            <button
+              type="button"
+              id="study-room-tea-hotspot"
+              onClick={handleBrewTea}
+              title={activeTheme.labels.drinkTitle}
+              aria-label={activeTheme.labels.drinkAriaLabel}
+              style={activeTheme.hotspots.drink}
               className="absolute cursor-pointer rounded-md hover:ring-2 hover:ring-[#7FB685]/80 focus-visible:ring-2 focus-visible:ring-[#FAF8F5] transition-all"
             />
-          )}
-          <button
-            type="button"
-            id="study-room-notebook-hotspot"
-            onClick={handleCycleStudyNote}
-            title="Read study note"
-            aria-label="Study notebook"
-            style={{ left: '51.5%', top: '51%', width: '11%', height: '9%' }}
-            className="absolute cursor-pointer rounded-md hover:ring-2 hover:ring-[#FAF8F5]/75 focus-visible:ring-2 focus-visible:ring-[#FAF8F5] transition-all"
-          />
-          <button
-            type="button"
-            id="study-room-tea-hotspot"
-            onClick={handleBrewTea}
-            title="Sip warm matcha"
-            aria-label="Warm matcha mug"
-            style={{ left: '63.5%', top: '46%', width: '7%', height: '12%' }}
-            className="absolute cursor-pointer rounded-md hover:ring-2 hover:ring-[#7FB685]/80 focus-visible:ring-2 focus-visible:ring-[#FAF8F5] transition-all"
-          />
-          <button
-            type="button"
-            id="study-room-lamp-hotspot"
-            onClick={handleToggleLamp}
-            title={lampOn ? 'Turn off desk lamp' : 'Turn on desk lamp'}
-            aria-label="Desk lamp"
-            style={{ left: '76.5%', top: '38.5%', width: '8.5%', height: '19%' }}
-            className="absolute cursor-pointer rounded-md hover:ring-2 hover:ring-[#F8C390]/85 focus-visible:ring-2 focus-visible:ring-[#FAF8F5] transition-all"
-          />
+            <button
+              type="button"
+              id="study-room-lamp-hotspot"
+              onClick={handleToggleLamp}
+              title={lampOn ? 'Turn off desk light' : 'Turn on desk light'}
+              aria-label={activeTheme.labels.lampLabel}
+              style={activeTheme.hotspots.lamp}
+              className="absolute cursor-pointer rounded-md hover:ring-2 hover:ring-[#F8C390]/85 focus-visible:ring-2 focus-visible:ring-[#FAF8F5] transition-all"
+            />
           </div>
         </div>
       </div>
 
       {/* ===================================================================== */}
-      {/* 3. BOTTOM FLOATING DECK + QUEST ZEN HUD                               */}
+      {/* 2. FLOATING TOP ROOM CONTROLS HUD (Overlays top edge without shrinking) */}
       {/* ===================================================================== */}
-      <footer className="relative z-20 shrink-0 px-2.5 pt-2 pb-[max(0.65rem,env(safe-area-inset-bottom))] sm:p-4 bg-[#141728]/95 md:bg-transparent md:bg-gradient-to-t md:from-[#141728]/95 md:via-[#141728]/80 md:to-transparent border-t border-[#FAF8F5]/10 md:border-t-0 space-y-2 sm:space-y-2.5">
+      <header
+        className="absolute top-0 inset-x-0 z-30 pointer-events-none px-2 pt-[max(0.4rem,env(safe-area-inset-top))] pb-2 sm:px-5 sm:pt-3 bg-gradient-to-b from-black/50 via-black/15 to-transparent"
+      >
+        <div
+          style={{ backgroundColor: activeTheme.chrome.headerBg }}
+          className="pointer-events-auto max-w-6xl mx-auto w-full px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl border border-[#FAF8F5]/20 backdrop-blur-md shadow-xl flex flex-col md:flex-row md:items-center md:justify-between gap-1.5 sm:gap-2"
+        >
+          <div className="flex items-center justify-between gap-2 min-w-0 md:flex-1">
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <div className="flex items-center gap-1.5 sm:gap-2 font-mono text-xs sm:text-sm font-bold text-[#FAF8F5]">
+                <span className="truncate">
+                  {mode === 'quest' ? 'Zen Study Room' : 'Pixel Study Room'}
+                </span>
+                <span aria-hidden="true" className="text-[#FAF8F5]/40">·</span>
+                <span style={{ color: activeTheme.chrome.accentSoft }} className="truncate">
+                  {activeTheme.name}
+                </span>
+              </div>
+              <p className="font-mono text-[10px] sm:text-[11px] truncate opacity-90" style={{ color: activeTheme.chrome.accentSoft }}>
+                {roomToast}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleExitRoom}
+              aria-label={mode === 'quest' ? 'Exit Zen Study Room' : 'Exit Study Room'}
+              className="md:hidden pixel-btn min-h-[36px] px-2.5 py-1 bg-[#FAF8F5] hover:bg-[#F2EFE9] border-2 border-[#2D3142] rounded-lg font-mono text-[11px] font-bold text-[#2D3142] inline-flex items-center gap-1 pixel-shadow-sm shrink-0"
+            >
+              <X className="w-3.5 h-3.5 shrink-0" />
+              <span>Exit</span>
+            </button>
+          </div>
+
+          {/* Interactive Room Theme + Atmosphere Controls (clean icon sign buttons on mobile, icon+label on sm+) */}
+          <div className="grid grid-cols-6 gap-1.5 sm:flex sm:flex-wrap sm:items-center sm:gap-2">
+            <button
+              type="button"
+              id="room-theme-btn"
+              onClick={() => {
+                playMechanicalClick(soundEnabled);
+                setShowThemePicker((prev) => !prev);
+              }}
+              aria-expanded={showThemePicker}
+              aria-controls="study-room-theme-picker"
+              aria-label={`Room theme: ${activeTheme.name}`}
+              title={`Theme: ${activeTheme.name}`}
+              className={`pixel-btn min-h-[36px] sm:min-h-[38px] px-1.5 sm:px-2.5 py-1 border rounded-lg font-mono text-[11px] font-bold inline-flex items-center justify-center sm:gap-1 min-w-0 ${
+                showThemePicker
+                  ? 'bg-[#FAF8F5] text-[#2D3142] border-[#2D3142]'
+                  : 'bg-[#24283F]/90 text-[#FAF8F5] border-[#FAF8F5]/35 hover:bg-[#313757]'
+              }`}
+            >
+              <Palette className="w-4 h-4 sm:w-3.5 sm:h-3.5 shrink-0" style={{ color: showThemePicker ? '#2D3142' : activeTheme.chrome.accentSoft }} />
+              <span className="hidden sm:inline truncate">{activeTheme.shortName}</span>
+            </button>
+
+            <button
+              type="button"
+              id="room-sky-btn"
+              onClick={handleCycleSky}
+              aria-label={`Time of day: ${activeTheme.labels.skyButtonLabels[sky]}`}
+              title={`Time of day: ${activeTheme.labels.skyButtonLabels[sky]}`}
+              className="pixel-btn min-h-[36px] sm:min-h-[38px] px-1.5 sm:px-2.5 py-1 bg-[#24283F]/90 hover:bg-[#313757] border border-[#FAF8F5]/35 rounded-lg font-mono text-[11px] font-bold text-[#FAF8F5] inline-flex items-center justify-center sm:gap-1 min-w-0"
+            >
+              <SunMoon className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-[#F8C390] shrink-0" />
+              <span className="hidden sm:inline truncate">{activeTheme.labels.skyButtonLabels[sky]}</span>
+            </button>
+
+            <button
+              type="button"
+              id="room-lamp-btn"
+              onClick={handleToggleLamp}
+              aria-pressed={lampOn}
+              aria-label={`Toggle ${activeTheme.labels.lampLabel}`}
+              title={activeTheme.labels.lampLabel}
+              className={`pixel-btn min-h-[36px] sm:min-h-[38px] px-1.5 sm:px-2.5 py-1 border rounded-lg font-mono text-[11px] font-bold inline-flex items-center justify-center sm:gap-1 min-w-0 ${
+                lampOn
+                  ? 'bg-[#F8C390] text-[#2D3142] border-[#2D3142]'
+                  : 'bg-[#24283F]/90 text-[#FAF8F5] border-[#FAF8F5]/35 hover:bg-[#313757]'
+              }`}
+            >
+              <LampDesk className="w-4 h-4 sm:w-3.5 sm:h-3.5 shrink-0" />
+              <span className="hidden sm:inline truncate">{activeTheme.labels.lampLabel}</span>
+            </button>
+
+            <button
+              type="button"
+              id="room-lights-btn"
+              onClick={handleToggleFairyLights}
+              aria-pressed={fairyLightsOn}
+              aria-label={`Toggle ${activeTheme.labels.lightsLabel}`}
+              title={activeTheme.labels.lightsLabel}
+              className={`pixel-btn min-h-[36px] sm:min-h-[38px] px-1.5 sm:px-2.5 py-1 border rounded-lg font-mono text-[11px] font-bold inline-flex items-center justify-center sm:gap-1 min-w-0 ${
+                fairyLightsOn
+                  ? 'bg-[#CADBFB] text-[#2D3142] border-[#2D3142]'
+                  : 'bg-[#24283F]/90 text-[#FAF8F5] border-[#FAF8F5]/35 hover:bg-[#313757]'
+              }`}
+            >
+              <Sparkles className="w-4 h-4 sm:w-3.5 sm:h-3.5 shrink-0" />
+              <span className="hidden sm:inline truncate">{activeTheme.labels.lightsLabel}</span>
+            </button>
+
+            <button
+              type="button"
+              id="room-rain-btn"
+              onClick={() => {
+                playMechanicalClick(soundEnabled);
+                onToggleAmbient();
+                announce(
+                  ambientNoise
+                    ? activeTheme.labels.rainOffToast
+                    : activeTheme.labels.rainOnToast
+                );
+              }}
+              aria-pressed={ambientNoise}
+              aria-label={`Toggle ${activeTheme.labels.rainLabel}`}
+              title={activeTheme.labels.rainLabel}
+              className={`pixel-btn min-h-[36px] sm:min-h-[38px] px-1.5 sm:px-2.5 py-1 border rounded-lg font-mono text-[11px] font-bold inline-flex items-center justify-center sm:gap-1 min-w-0 ${
+                ambientNoise
+                  ? 'bg-[#7FB685] text-[#2D3142] border-[#2D3142]'
+                  : 'bg-[#24283F]/90 text-[#FAF8F5] border-[#FAF8F5]/35 hover:bg-[#313757]'
+              }`}
+            >
+              <CloudRain className="w-4 h-4 sm:w-3.5 sm:h-3.5 shrink-0" />
+              <span className="hidden sm:inline truncate">{activeTheme.labels.rainLabel}</span>
+            </button>
+
+            <button
+              type="button"
+              id="room-walk-btn"
+              onClick={handleTellPetToWalk}
+              aria-label={`Move ${pet.name} around the room`}
+              title={`Tell ${pet.name} to walk around the room (or click the floor / use arrow keys)`}
+              className={`pixel-btn min-h-[36px] sm:min-h-[38px] px-1.5 sm:px-2.5 py-1 border rounded-lg font-mono text-[11px] font-bold inline-flex items-center justify-center sm:gap-1 min-w-0 ${
+                isPetWalking
+                  ? 'bg-[#F8C390] text-[#2D3142] border-[#2D3142]'
+                  : 'bg-[#24283F]/90 text-[#FAF8F5] border-[#FAF8F5]/35 hover:bg-[#313757]'
+              }`}
+            >
+              <Footprints className="w-4 h-4 sm:w-3.5 sm:h-3.5 shrink-0" />
+              <span className="hidden sm:inline truncate">Walk</span>
+            </button>
+
+            <button
+              type="button"
+              id="room-native-fullscreen-btn"
+              onClick={handleToggleNativeFullscreen}
+              title={isNativeFullscreen ? 'Exit browser fullscreen' : 'Expand browser fullscreen'}
+              aria-label={isNativeFullscreen ? 'Exit browser fullscreen' : 'Enter browser fullscreen'}
+              className="hidden md:inline-flex pixel-btn min-h-[38px] min-w-[38px] px-2.5 py-1.5 bg-[#24283F]/90 hover:bg-[#313757] border border-[#FAF8F5]/35 rounded-lg text-[#FAF8F5] items-center justify-center"
+            >
+              {isNativeFullscreen ? (
+                <Minimize2 className="w-4 h-4" />
+              ) : (
+                <Maximize2 className="w-4 h-4" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              id="exit-study-room-btn"
+              onClick={handleExitRoom}
+              className="hidden md:inline-flex pixel-btn min-h-[38px] px-3 py-1.5 bg-[#FAF8F5] hover:bg-[#F2EFE9] border-2 border-[#2D3142] rounded-lg font-mono text-xs font-bold text-[#2D3142] items-center gap-1.5 pixel-shadow-sm"
+            >
+              <X className="w-4 h-4" />
+              <span>{mode === 'quest' ? 'Exit Zen' : 'Exit Room'}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Interactive 5-Theme Visual Switcher Drawer (floats over scene) */}
+        {showThemePicker && (
+          <div
+            id="study-room-theme-picker"
+            style={{ backgroundColor: activeTheme.chrome.headerBg }}
+            className="pointer-events-auto max-w-6xl mx-auto mt-2 p-3 rounded-xl border border-[#FAF8F5]/25 backdrop-blur-md shadow-2xl"
+          >
+            <div className="flex items-center justify-between mb-2">
+              <span className="font-mono text-[11px] font-bold text-[#FAF8F5]">
+                Choose Study Room Environment (5 Themes)
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowThemePicker(false)}
+                className="font-mono text-[11px] px-2 py-0.5 rounded-md border border-[#FAF8F5]/30 text-[#FAF8F5]/85 hover:bg-[#FAF8F5]/10"
+              >
+                Close
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 max-h-[42dvh] overflow-y-auto no-scrollbar pr-0.5">
+              {STUDY_ROOM_THEMES.map((theme) => {
+                const isSelected = theme.id === activeTheme.id;
+                return (
+                  <button
+                    key={theme.id}
+                    type="button"
+                    id={`study-room-theme-option-${theme.id}`}
+                    onClick={() => handleSelectTheme(theme.id)}
+                    aria-pressed={isSelected}
+                    className={`pixel-btn text-left p-2 rounded-xl border-2 transition-all flex flex-col gap-1.5 ${
+                      isSelected
+                        ? 'bg-[#FAF8F5] text-[#2D3142] border-[#2D3142] ring-2 ring-[#7FB685]'
+                        : 'bg-[#1F2337]/90 hover:bg-[#2A2F4A] text-[#FAF8F5] border-[#FAF8F5]/25'
+                    }`}
+                  >
+                    <div className="relative w-full aspect-video rounded-md overflow-hidden border border-[#2D3142] bg-[#161928]">
+                      {theme.renderScene({
+                        sky,
+                        lampOn: true,
+                        lightsOn: true,
+                        ambientNoise: false,
+                        showVinyl: true,
+                        isMusicPlaying: false,
+                        idPrefix: `thumb-${theme.id}`,
+                      })}
+                      {isSelected && (
+                        <span className="absolute top-1 right-1 w-5 h-5 rounded-full bg-[#7FB685] border border-[#2D3142] flex items-center justify-center text-[#2D3142]">
+                          <Check className="w-3 h-3 stroke-[3]" />
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="min-w-0">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="font-mono text-xs font-bold truncate">
+                          {theme.name}
+                        </span>
+                        <span className="flex items-center gap-0.5 shrink-0" aria-hidden="true">
+                          {theme.swatchColors.map((hex, i) => (
+                            <span
+                              key={i}
+                              className="w-2 h-2 rounded-2xs border border-black/30"
+                              style={{ backgroundColor: hex }}
+                            />
+                          ))}
+                        </span>
+                      </div>
+                      <p
+                        className={`font-sans text-[10px] leading-snug line-clamp-2 mt-0.5 ${
+                          isSelected ? 'text-[#2D3142]/75' : 'text-[#FAF8F5]/70'
+                        }`}
+                      >
+                        {theme.tagline}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </header>
+
+      {/* ===================================================================== */}
+      {/* 3. FLOATING BOTTOM DECK + QUEST ZEN HUD (Overlays bottom without shrinking) */}
+      {/* ===================================================================== */}
+      <footer
+        className="absolute bottom-0 inset-x-0 z-20 pointer-events-none px-2.5 pt-4 pb-[max(0.65rem,env(safe-area-inset-bottom))] sm:px-5 sm:pb-3 space-y-2 max-h-[65dvh] overflow-y-auto no-scrollbar bg-gradient-to-t from-black/60 via-black/20 to-transparent"
+      >
         {/* Expandable Subtasks Drawer during Quest Zen Mode */}
         {mode === 'quest' && activeTask && totalSubtasks > 0 && showSubtasksDrawer && (
-          <div className="max-w-3xl mx-auto bg-[#FAF8F5]/95 text-[#2D3142] border-2 border-[#2D3142] rounded-xl p-3 pixel-shadow max-h-40 sm:max-h-48 overflow-y-auto space-y-2">
+          <div className="pointer-events-auto max-w-3xl mx-auto bg-[#FAF8F5]/95 text-[#2D3142] border-2 border-[#2D3142] rounded-xl p-3 pixel-shadow max-h-40 sm:max-h-48 overflow-y-auto no-scrollbar space-y-2">
             <div className="flex items-center justify-between font-mono text-xs font-bold border-b border-[#2D3142]/20 pb-1.5">
               <span>
                 Quest Subtasks ({doneSubtasks}/{totalSubtasks})
@@ -1018,20 +1130,34 @@ export const PixelStudyRoom: React.FC<PixelStudyRoomProps> = ({
 
         {/* Quest Live HUD Card (Only when launched from Focus Quest Zen Mode) */}
         {mode === 'quest' && questConfig && currentPhase && (
-          <div className="max-w-5xl mx-auto bg-[#FAF8F5]/95 text-[#2D3142] border-2 border-[#2D3142] rounded-xl p-2.5 sm:p-4 pixel-shadow flex flex-col lg:flex-row lg:items-center justify-between gap-2 sm:gap-3">
+          <div className="pointer-events-auto max-w-4xl mx-auto bg-[#FAF8F5]/95 text-[#2D3142] border-2 border-[#2D3142] rounded-xl p-2.5 sm:p-3.5 pixel-shadow flex flex-col lg:flex-row lg:items-center justify-between gap-2 sm:gap-3">
             {/* Quest Info & Countdown / Zen Flow Display */}
             <div className="flex items-center justify-between gap-2.5 sm:gap-4 min-w-0 flex-1">
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-1 sm:gap-1.5 font-mono text-[10px] sm:text-[11px] text-[#2D3142]/75">
                   <span className="font-bold text-[#35693F]">
-                    {currentPhase.type === 'focus' ? 'Focus' : 'Break'}
+                    {zenTimerCompleted
+                      ? 'Session Complete'
+                      : currentPhase.type === 'focus'
+                      ? 'Focus'
+                      : 'Break'}
                   </span>
                   <span aria-hidden="true">·</span>
                   <span>
                     {currentPhaseIndex + 1}/{questConfig.phases.length}
                   </span>
                   <span aria-hidden="true">·</span>
-                  <span>{isTimerRunning ? 'Active' : 'Paused'}</span>
+                  <span>
+                    {zenTimerCompleted
+                      ? 'Safe to exit'
+                      : exitStatus.reason === 'all_subtasks_done'
+                      ? 'All subtasks done'
+                      : currentPhase.type === 'break'
+                      ? 'Break · Safe to pause'
+                      : isTimerRunning
+                      ? 'Locked in'
+                      : 'Paused'}
+                  </span>
                 </div>
                 <div className="font-mono text-xs sm:text-base font-bold text-[#2D3142] truncate">
                   {questConfig.title}
@@ -1039,151 +1165,411 @@ export const PixelStudyRoom: React.FC<PixelStudyRoomProps> = ({
               </div>
 
               {/* Timer readout + Digits/Flow switcher */}
-              <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
-                {!zenTimerMode ? (
-                  <div className="font-mono text-xl sm:text-3xl font-black tabular-nums text-[#2D3142] bg-[#EBF3EC] border-2 border-[#2D3142] rounded-lg px-2.5 sm:px-3 py-1">
-                    {formatMMSS(phaseSecondsLeft)}
-                  </div>
-                ) : (
-                  <div className="w-28 sm:w-52 bg-[#EBF3EC] border-2 border-[#2D3142] rounded-lg px-2 sm:px-2.5 py-1.5 space-y-1">
-                    <div className="flex items-center justify-between font-mono text-[10px] font-bold text-[#2D3142]">
-                      <span className="inline-flex items-center gap-1">
-                        <Wind className="w-3 h-3 text-[#35693F]" />
-                        <span>~{Math.max(1, Math.ceil(phaseSecondsLeft / 60))}m</span>
-                      </span>
-                      <span>{Math.round(currentPhaseRatio * 100)}%</span>
+              {!zenTimerCompleted && (
+                <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+                  {!zenTimerMode ? (
+                    <div className="font-mono text-xl sm:text-3xl font-black tabular-nums text-[#2D3142] bg-[#EBF3EC] border-2 border-[#2D3142] rounded-lg px-2.5 sm:px-3 py-1">
+                      {formatMMSS(phaseSecondsLeft)}
                     </div>
-                    <div className="w-full h-2 bg-[#FAF8F5] border border-[#2D3142] rounded-xs overflow-hidden">
-                      <div
-                        className="h-full bg-[#7FB685] transition-all duration-1000 ease-linear"
-                        style={{ width: `${Math.round(currentPhaseRatio * 100)}%` }}
-                      />
+                  ) : (
+                    <div className="w-28 sm:w-52 bg-[#EBF3EC] border-2 border-[#2D3142] rounded-lg px-2 sm:px-2.5 py-1.5 space-y-1">
+                      <div className="flex items-center justify-between font-mono text-[10px] font-bold text-[#2D3142] tabular-nums">
+                        <span className="inline-flex items-center gap-1">
+                          <Wind className="w-3 h-3 text-[#35693F]" />
+                          <span>~{Math.max(1, Math.ceil(phaseSecondsLeft / 60))}m</span>
+                        </span>
+                        <span>{Math.round(currentPhaseRatio * 100)}%</span>
+                      </div>
+                      <div className="w-full h-2 bg-[#FAF8F5] border border-[#2D3142] rounded-xs overflow-hidden">
+                        <div
+                          className="h-full bg-[#7FB685] transition-all duration-1000 ease-linear"
+                          style={{ width: `${Math.round(currentPhaseRatio * 100)}%` }}
+                        />
+                      </div>
                     </div>
-                  </div>
-                )}
+                  )}
 
-                {onToggleZenTimerMode && (
-                  <button
-                    type="button"
-                    id="study-room-timer-style-btn"
-                    onClick={() => {
-                      playMechanicalClick(soundEnabled);
-                      onToggleZenTimerMode();
-                    }}
-                    title="Switch between countdown digits and soft zen bar"
-                    className="pixel-btn min-h-[44px] sm:min-h-[40px] px-2.5 py-1 bg-[#F2EFE9] hover:bg-[#CADBFB] border border-[#2D3142] rounded-lg font-mono text-[11px] font-bold text-[#2D3142]"
-                  >
-                    {zenTimerMode ? 'Digits' : 'Flow'}
-                  </button>
-                )}
-              </div>
+                  {onToggleZenTimerMode && (
+                    <button
+                      type="button"
+                      id="study-room-timer-style-btn"
+                      onClick={() => {
+                        playMechanicalClick(soundEnabled);
+                        onToggleZenTimerMode();
+                      }}
+                      title="Switch between countdown digits and soft zen bar"
+                      className="pixel-btn min-h-[44px] sm:min-h-[40px] px-2.5 py-1 bg-[#F2EFE9] hover:bg-[#CADBFB] border border-[#2D3142] rounded-lg font-mono text-[11px] font-bold text-[#2D3142] whitespace-nowrap shrink-0"
+                    >
+                      {zenTimerMode ? 'Digits' : 'Flow'}
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Quest Action Buttons */}
             <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 shrink-0">
-              {activeTask && totalSubtasks > 0 && (
+              {zenTimerCompleted ? (
                 <button
                   type="button"
-                  id="study-room-subtasks-btn"
-                  onClick={() => {
-                    playMechanicalClick(soundEnabled);
-                    setShowSubtasksDrawer((prev) => !prev);
-                  }}
-                  className="pixel-btn min-h-[44px] sm:min-h-[40px] px-2.5 sm:px-3 py-1.5 bg-[#F2EFE9] hover:bg-[#CADBFB] border-2 border-[#2D3142] rounded-lg font-mono text-xs font-bold text-[#2D3142] inline-flex items-center gap-1"
+                  id="study-room-safe-exit-claim-btn"
+                  onClick={handleConfirmCompleteAndExit}
+                  className="pixel-btn min-h-[44px] sm:min-h-[40px] px-4 py-1.5 bg-[#7FB685] hover:bg-[#A3CFAB] border-2 border-[#2D3142] rounded-lg font-mono text-xs font-bold text-[#2D3142] inline-flex items-center gap-1.5 pixel-shadow-sm whitespace-nowrap shrink-0"
                 >
-                  <ListChecks className="w-3.5 h-3.5 shrink-0" />
-                  <span>
-                    {doneSubtasks}/{totalSubtasks}
-                  </span>
-                  {showSubtasksDrawer ? (
-                    <ChevronDown className="w-3.5 h-3.5 shrink-0" />
-                  ) : (
-                    <ChevronUp className="w-3.5 h-3.5 shrink-0" />
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>Exit Safely &amp; Claim Rewards</span>
+                </button>
+              ) : (
+                <>
+                  {activeTask && totalSubtasks > 0 && (
+                    <button
+                      type="button"
+                      id="study-room-subtasks-btn"
+                      onClick={() => {
+                        playMechanicalClick(soundEnabled);
+                        setShowSubtasksDrawer((prev) => !prev);
+                      }}
+                      className="pixel-btn min-h-[44px] sm:min-h-[40px] px-2.5 sm:px-3 py-1.5 bg-[#F2EFE9] hover:bg-[#CADBFB] border-2 border-[#2D3142] rounded-lg font-mono text-xs font-bold text-[#2D3142] inline-flex items-center gap-1 tabular-nums whitespace-nowrap shrink-0"
+                    >
+                      <ListChecks className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        {doneSubtasks}/{totalSubtasks}
+                      </span>
+                      {showSubtasksDrawer ? (
+                        <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+                      ) : (
+                        <ChevronUp className="w-3.5 h-3.5 shrink-0" />
+                      )}
+                    </button>
                   )}
-                </button>
-              )}
 
-              <button
-                type="button"
-                id="study-room-quest-toggle-btn"
-                onClick={onToggleTimer}
-                className={`pixel-btn flex-1 sm:flex-initial min-h-[44px] sm:min-h-[40px] px-3 sm:px-3.5 py-1.5 border-2 border-[#2D3142] rounded-lg font-mono text-xs font-bold inline-flex items-center justify-center gap-1.5 ${
-                  isTimerRunning
-                    ? 'bg-[#F8C390] hover:bg-[#F4A261] text-[#2D3142]'
-                    : 'bg-[#7FB685] hover:bg-[#A3CFAB] text-[#2D3142]'
-                }`}
-              >
-                {isTimerRunning ? (
-                  <>
-                    <Pause className="w-3.5 h-3.5 shrink-0" />
-                    <span>Pause</span>
-                  </>
-                ) : (
-                  <>
-                    <Play className="w-3.5 h-3.5 fill-current shrink-0" />
-                    <span>Resume</span>
-                  </>
-                )}
-              </button>
+                  <button
+                    type="button"
+                    id="study-room-quest-toggle-btn"
+                    onClick={onToggleTimer}
+                    className={`pixel-btn flex-1 sm:flex-initial min-h-[44px] sm:min-h-[40px] px-3 sm:px-3.5 py-1.5 border-2 border-[#2D3142] rounded-lg font-mono text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 ${
+                      isTimerRunning
+                        ? 'bg-[#F8C390] hover:bg-[#F4A261] text-[#2D3142]'
+                        : 'bg-[#7FB685] hover:bg-[#A3CFAB] text-[#2D3142]'
+                    }`}
+                  >
+                    {isTimerRunning ? (
+                      <>
+                        <Pause className="w-3.5 h-3.5 shrink-0" />
+                        <span>Pause</span>
+                      </>
+                    ) : (
+                      <>
+                        <Play className="w-3.5 h-3.5 fill-current shrink-0" />
+                        <span>Resume</span>
+                      </>
+                    )}
+                  </button>
 
-              {onAddFiveMin && (
-                <button
-                  type="button"
-                  id="study-room-add-five-btn"
-                  onClick={onAddFiveMin}
-                  className="pixel-btn min-h-[44px] sm:min-h-[40px] px-2.5 py-1.5 bg-[#F2EFE9] hover:bg-[#FAF8F5] border-2 border-[#2D3142] rounded-lg font-mono text-xs font-bold text-[#2D3142]"
-                >
-                  +5m
-                </button>
-              )}
+                  {onAddFiveMin && (
+                    <button
+                      type="button"
+                      id="study-room-add-five-btn"
+                      onClick={onAddFiveMin}
+                      className="pixel-btn min-h-[44px] sm:min-h-[40px] px-2.5 py-1.5 bg-[#F2EFE9] hover:bg-[#FAF8F5] border-2 border-[#2D3142] rounded-lg font-mono text-xs font-bold text-[#2D3142] whitespace-nowrap shrink-0"
+                    >
+                      +5m
+                    </button>
+                  )}
 
-              {onInterruptQuest && (
-                <button
-                  type="button"
-                  id="study-room-interrupt-btn"
-                  onClick={onInterruptQuest}
-                  className="pixel-btn min-h-[44px] sm:min-h-[40px] px-2.5 sm:px-3 py-1.5 bg-[#FFF1E6] hover:bg-[#F8C390] border-2 border-[#2D3142] rounded-lg font-mono text-xs font-bold text-[#8E4E14]"
-                >
-                  Interrupt
-                </button>
-              )}
-
-              {onAdvancePhase && (
-                <button
-                  type="button"
-                  id="study-room-advance-btn"
-                  onClick={onAdvancePhase}
-                  className="pixel-btn min-h-[44px] sm:min-h-[40px] px-2.5 sm:px-3 py-1.5 bg-[#CADBFB] hover:bg-[#B4C5E4] border-2 border-[#2D3142] rounded-lg font-mono text-xs font-bold text-[#2D3142] inline-flex items-center gap-1.5"
-                >
-                  {currentPhaseIndex < questConfig.phases.length - 1 ? (
-                    <>
+                  {currentPhase.type === 'break' && onAdvancePhase && (
+                    <button
+                      type="button"
+                      id="study-room-advance-btn"
+                      onClick={onAdvancePhase}
+                      className="pixel-btn min-h-[44px] sm:min-h-[40px] px-2.5 sm:px-3 py-1.5 bg-[#CADBFB] hover:bg-[#B4C5E4] border-2 border-[#2D3142] rounded-lg font-mono text-xs font-bold text-[#2D3142] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                    >
                       <FastForward className="w-3.5 h-3.5 shrink-0" />
-                      <span className="sm:hidden">Next</span>
-                      <span className="hidden sm:inline">Next Phase</span>
-                    </>
-                  ) : (
-                    <>
-                      <CheckCircle2 className="w-3.5 h-3.5 text-[#35693F] shrink-0" />
-                      <span className="sm:hidden">Finish</span>
-                      <span className="hidden sm:inline">Finish Quest</span>
-                    </>
+                      <span>Next Focus</span>
+                    </button>
                   )}
-                </button>
+
+                  {activeTask && !activeTask.completed && (
+                    <button
+                      type="button"
+                      id="study-room-task-done-btn"
+                      onClick={() => {
+                        if (exitStatus.reason === 'all_subtasks_done' || totalSubtasks === 0) {
+                          handleConfirmCompleteAndExit();
+                        } else {
+                          playMechanicalClick(soundEnabled);
+                          setExitCooldownSec(0);
+                          setShowExitGuardModal(true);
+                        }
+                      }}
+                      className="pixel-btn min-h-[44px] sm:min-h-[40px] px-2.5 sm:px-3 py-1.5 bg-[#7FB685] hover:bg-[#A3CFAB] border-2 border-[#2D3142] rounded-lg font-mono text-xs font-bold text-[#2D3142] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        {exitStatus.reason === 'all_subtasks_done' ? 'Exit Safely' : 'Task Done'}
+                      </span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    id="study-room-interrupt-btn"
+                    onClick={handleExitRoom}
+                    className="pixel-btn min-h-[44px] sm:min-h-[40px] px-2.5 sm:px-3 py-1.5 bg-[#FFF1E6] hover:bg-[#F8C390] border-2 border-[#2D3142] rounded-lg font-mono text-xs font-bold text-[#8E4E14] whitespace-nowrap shrink-0"
+                  >
+                    {currentPhase.type === 'break' ? 'Pause & Exit' : 'Leave'}
+                  </button>
+                </>
               )}
             </div>
           </div>
         )}
 
+        {/* Maximized Spotify Playlist Drawer (5 songs at once per scroll) */}
+        {showPlaylistDrawer && activeStation && (
+          <div
+            id="study-room-playlist-drawer"
+            className="pointer-events-auto max-w-4xl mx-auto bg-[#1B1F33]/95 text-[#FAF8F5] border-2 border-[#CADBFB]/55 rounded-xl overflow-hidden pixel-shadow backdrop-blur-md"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-[#22263B] border-b border-[#FAF8F5]/20">
+              <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                <img
+                  src={coverUrl || activeStation.coverUrl || cozyVinylFallback}
+                  alt={activeStation.name}
+                  referrerPolicy="no-referrer"
+                  className="w-8 h-8 rounded-md border border-[#FAF8F5]/50 object-cover shrink-0"
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 font-mono text-xs font-bold text-[#FAF8F5] truncate">
+                    <ListMusic className="w-3.5 h-3.5 text-[#7FB685] shrink-0" />
+                    <span className="truncate">{activeStation.name}</span>
+                    <span className="font-mono text-[10px] font-bold px-1.5 py-0.2 bg-[#2E3452] border border-[#FAF8F5]/25 rounded-xs text-[#CADBFB] shrink-0">
+                      {playlistTracks.length} songs · 5/scroll
+                    </span>
+                  </div>
+                  <div className="font-mono text-[10px] text-[#CADBFB] truncate">
+                    {currentTrack
+                      ? `♪ ${currentTrack.name} — ${currentTrack.artist}`
+                      : playlistTracks[0]
+                      ? `Up next: ${playlistTracks[0].name} — ${playlistTracks[0].artist}`
+                      : activeStation.curator}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                {onToggleShuffle && (
+                  <button
+                    type="button"
+                    id="study-room-drawer-shuffle-btn"
+                    onClick={() => {
+                      onToggleShuffle();
+                      announce(isShuffled ? 'Shuffle disabled' : 'Playlist shuffled');
+                    }}
+                    className={`pixel-btn min-h-[34px] px-2.5 py-1 border rounded-lg font-mono text-[11px] font-bold inline-flex items-center gap-1 ${
+                      isShuffled
+                        ? 'bg-[#F8C390] text-[#2D3142] border-[#2D3142]'
+                        : 'bg-[#2E3452] hover:bg-[#3A4166] text-[#FAF8F5] border-[#FAF8F5]/30'
+                    }`}
+                  >
+                    <Shuffle className="w-3 h-3" />
+                    <span>{isShuffled ? 'Shuffled' : 'Shuffle'}</span>
+                  </button>
+                )}
+                {onStepTrack && (
+                  <button
+                    type="button"
+                    onClick={() => onStepTrack(1)}
+                    className="pixel-btn min-h-[34px] px-2.5 py-1 bg-[#2E3452] hover:bg-[#3A4166] border border-[#FAF8F5]/30 rounded-lg font-mono text-[11px] font-bold text-[#FAF8F5] inline-flex items-center gap-1"
+                  >
+                    <SkipForward className="w-3 h-3" />
+                    <span>Next</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  id="study-room-playlist-minimize-btn"
+                  onClick={() => {
+                    playMechanicalClick(soundEnabled);
+                    setShowPlaylistDrawer(false);
+                  }}
+                  aria-label="Minimize playlist drawer"
+                  className="pixel-btn min-h-[34px] px-2.5 py-1 bg-[#2E3452] hover:bg-[#3A4166] border border-[#FAF8F5]/30 rounded-lg font-mono text-[11px] font-bold text-[#FAF8F5] inline-flex items-center gap-1"
+                >
+                  <Minimize2 className="w-3 h-3" />
+                  <span>Minimize</span>
+                </button>
+              </div>
+            </div>
+
+            {isLoadingTracks ? (
+              <div className="h-[240px] flex items-center justify-center font-mono text-xs text-[#CADBFB]">
+                Loading playlist songs...
+              </div>
+            ) : playlistTracks.length === 0 ? (
+              <div className="h-[110px] flex items-center justify-center px-4 text-center font-sans text-xs text-[#FAF8F5]/75">
+                Tracklist unavailable for this playlist right now. Playback controls remain active below.
+              </div>
+            ) : (
+              <div className="h-[240px] overflow-y-auto no-scrollbar divide-y divide-[#FAF8F5]/10 snap-y snap-mandatory">
+                {playlistTracks.map((track, idx) => {
+                  const isCurrent = Boolean(
+                    currentTrack &&
+                      ((currentTrack.uri && track.uri === currentTrack.uri) ||
+                        (currentTrack.name === track.name && currentTrack.artist === track.artist))
+                  );
+                  return (
+                    <button
+                      key={`${track.id}-${idx}`}
+                      type="button"
+                      onClick={() => {
+                        onPlayTrack?.(track);
+                        announce(`Playing ${track.name}`);
+                      }}
+                      className={`w-full h-[48px] px-3 flex items-center justify-between gap-2.5 text-left snap-start transition-colors shrink-0 ${
+                        isCurrent
+                          ? 'bg-[#CADBFB] text-[#2D3142]'
+                          : 'bg-[#1B1F33]/80 hover:bg-[#2E3452] text-[#FAF8F5]'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                        <span
+                          className={`w-6 font-mono text-[11px] font-bold tabular-nums shrink-0 text-center ${
+                            isCurrent ? 'text-[#2D3142]' : 'text-[#CADBFB]/80'
+                          }`}
+                        >
+                          {isCurrent && isMusicPlaying ? (
+                            <Disc3 className="w-3.5 h-3.5 text-[#35693F] animate-spin mx-auto" />
+                          ) : (
+                            String(idx + 1).padStart(2, '0')
+                          )}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="font-mono text-xs font-bold truncate leading-tight">
+                            {track.name}
+                          </div>
+                          <div
+                            className={`font-sans text-[11px] truncate leading-tight ${
+                              isCurrent ? 'text-[#2D3142]/80' : 'text-[#FAF8F5]/70'
+                            }`}
+                          >
+                            {track.artist}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        {isCurrent && (
+                          <span className="font-mono text-[9px] font-bold px-1.5 py-0.5 bg-[#7FB685] border border-[#2D3142] rounded-xs text-[#2D3142] uppercase">
+                            {isMusicPlaying ? 'Playing' : 'Selected'}
+                          </span>
+                        )}
+                        <span
+                          className={`font-mono text-[11px] tabular-nums ${
+                            isCurrent ? 'text-[#2D3142]/80' : 'text-[#CADBFB]/75'
+                          }`}
+                        >
+                          {formatTrackDuration(track.durationMs)}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Optional Inline Custom Link Bar inside Study Room */}
+        {onLoadLink && showLinkForm && (
+          <form
+            id="study-room-link-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const res = onLoadLink(roomLinkInput);
+              if (res.ok) {
+                setRoomLinkInput('');
+                setRoomLinkError(null);
+                setShowLinkForm(false);
+                announce('Loaded custom music link onto deck');
+              } else {
+                setRoomLinkError(res.error || 'Enter a valid Spotify playlist, album, or track link.');
+              }
+            }}
+            className="pointer-events-auto max-w-4xl mx-auto bg-[#1B1F33]/95 border border-[#CADBFB]/45 rounded-xl p-2.5 space-y-1.5 backdrop-blur-md"
+          >
+            <div className="flex items-center gap-2">
+              <div className="relative flex-1 min-w-0">
+                <Link2 className="w-3.5 h-3.5 text-[#CADBFB]/70 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  id="study-room-link-input"
+                  value={roomLinkInput}
+                  onChange={(e) => {
+                    setRoomLinkInput(e.target.value);
+                    if (roomLinkError) setRoomLinkError(null);
+                  }}
+                  placeholder="Paste Spotify playlist, album, or track link..."
+                  className="w-full min-h-[38px] pl-8 pr-2.5 py-1 bg-[#141728] border border-[#FAF8F5]/30 rounded-lg font-mono text-xs text-[#FAF8F5] placeholder:text-[#FAF8F5]/45 focus:outline-none focus:border-[#CADBFB]"
+                />
+              </div>
+              <button
+                type="submit"
+                id="study-room-link-submit-btn"
+                className="pixel-btn min-h-[38px] px-3 py-1 bg-[#7FB685] hover:bg-[#A3CFAB] border border-[#2D3142] rounded-lg font-mono text-xs font-bold text-[#2D3142] shrink-0"
+              >
+                Load
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowLinkForm(false);
+                  setRoomLinkError(null);
+                }}
+                aria-label="Close link input"
+                className="pixel-btn min-h-[38px] min-w-[38px] bg-[#2E3452] border border-[#FAF8F5]/25 rounded-lg flex items-center justify-center text-[#FAF8F5] shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            {roomLinkError && (
+              <p className="font-mono text-[11px] text-[#F8C390]">{roomLinkError}</p>
+            )}
+          </form>
+        )}
+
         {/* Spotify Focus Deck Mini Bar */}
-        <div className="max-w-5xl mx-auto bg-[#22263B]/92 border border-[#FAF8F5]/25 backdrop-blur-xs rounded-xl px-2.5 sm:px-3 py-2 sm:py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-3">
-          {/* Primary Compact Row: Cover + Track + Mobile Transport + Deck Drawer Toggle */}
-          <div className="flex items-center justify-between gap-2 min-w-0">
-            <div className="flex items-center gap-2.5 min-w-0">
+        <div
+          style={{ backgroundColor: activeTheme.chrome.deckBg }}
+          className="pointer-events-auto max-w-4xl mx-auto border border-[#FAF8F5]/25 backdrop-blur-md rounded-xl px-2.5 sm:px-3 py-2 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2 sm:gap-3 shadow-xl"
+        >
+          {/* Primary Compact Row: Clickable Playlist Space + Current Song + Mobile Transport */}
+          <div className="flex items-center justify-between gap-2 min-w-0 flex-1">
+            <button
+              type="button"
+              id="study-room-playlist-space-btn"
+              onClick={() => {
+                playMechanicalClick(soundEnabled);
+                if (activeStation) {
+                  setShowPlaylistDrawer((prev) => !prev);
+                } else if (onLoadLink) {
+                  setShowLinkForm((prev) => !prev);
+                }
+              }}
+              title={
+                activeStation
+                  ? showPlaylistDrawer
+                    ? 'Minimize Spotify playlist'
+                    : 'Maximize Spotify playlist (5 songs)'
+                  : 'Paste a Spotify link'
+              }
+              className="flex items-center gap-2.5 min-w-0 flex-1 text-left rounded-lg p-1 -m-1 hover:bg-[#2E3452]/70 transition-colors group"
+            >
               {showVinyl ? (
                 <div className="relative w-10 h-10 rounded-full border-2 border-[#FAF8F5]/75 overflow-hidden shrink-0">
                   <img
-                    src={coverUrl || activeStation.coverUrl || cozyVinylFallback}
-                    alt={activeStation.name}
+                    src={coverUrl || activeStation?.coverUrl || cozyVinylFallback}
+                    alt={activeStation?.name || 'Focus Deck'}
                     referrerPolicy="no-referrer"
                     className="w-full h-full object-cover"
                     style={{
@@ -1198,66 +1584,110 @@ export const PixelStudyRoom: React.FC<PixelStudyRoomProps> = ({
               ) : (
                 <div className="w-10 h-10 rounded-lg border-2 border-[#FAF8F5]/75 overflow-hidden shrink-0">
                   <img
-                    src={coverUrl || activeStation.coverUrl || cozyVinylFallback}
-                    alt={activeStation.name}
+                    src={coverUrl || activeStation?.coverUrl || cozyVinylFallback}
+                    alt={activeStation?.name || 'Focus Deck'}
                     referrerPolicy="no-referrer"
                     className="w-full h-full object-cover"
                   />
                 </div>
               )}
 
-              <div className="min-w-0">
-                <div className="font-mono text-[10px] text-[#CADBFB] flex items-center gap-1.5">
-                  <span>Spotify</span>
+              <div className="min-w-0 flex-1">
+                <div className="font-mono text-[10px] text-[#CADBFB] flex items-center gap-1.5 truncate">
+                  <span className="font-bold text-[#FAF8F5] truncate">
+                    {activeStation ? activeStation.name : 'Focus Audio'}
+                  </span>
                   <span aria-hidden="true">·</span>
-                  <span>
-                    {isMusicPlaying
-                      ? showVinyl
-                        ? '33⅓ RPM'
-                        : 'Playing'
-                      : 'Paused'}
+                  <span className="shrink-0">
+                    {activeStation
+                      ? isMusicPlaying
+                        ? showVinyl
+                          ? '33⅓ RPM'
+                          : 'Playing'
+                        : 'Paused'
+                      : 'No link'}
+                  </span>
+                  {playlistTracks.length > 0 && (
+                    <>
+                      <span aria-hidden="true" className="hidden sm:inline">·</span>
+                      <span className="hidden sm:inline text-[#7FB685] font-bold shrink-0">
+                        {playlistTracks.length} songs
+                      </span>
+                    </>
+                  )}
+                </div>
+                <div className="font-mono text-xs font-bold text-[#FAF8F5] truncate flex items-center gap-1.5">
+                  <Music className="w-3 h-3 text-[#7FB685] shrink-0" />
+                  <span className="truncate group-hover:underline">
+                    {activeStation
+                      ? currentTrack
+                        ? `${currentTrack.name} — ${currentTrack.artist}`
+                        : playlistTracks[0]
+                        ? `${playlistTracks[0].name} — ${playlistTracks[0].artist}`
+                        : activeStation.name
+                      : 'Tap to paste a Spotify link'}
                   </span>
                 </div>
-                <div className="font-mono text-xs sm:text-sm font-bold text-[#FAF8F5] truncate">
-                  {activeStation.name}
-                </div>
               </div>
-            </div>
+            </button>
 
-            {/* Mobile Transport & Station Drawer Toggle */}
+            {/* Mobile Transport + Maximize Playlist + Station Drawer Toggle */}
             <div className="flex sm:hidden items-center gap-1 shrink-0">
-              <button
-                type="button"
-                onClick={() => onStepStation(-1)}
-                aria-label="Previous Spotify station"
-                className="pixel-btn min-h-[44px] min-w-[44px] bg-[#2E3452] hover:bg-[#3A4166] border border-[#FAF8F5]/35 rounded-lg flex items-center justify-center text-[#FAF8F5]"
-              >
-                <SkipBack className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={onToggleMusic}
-                aria-label={isMusicPlaying ? 'Pause Spotify station' : 'Play Spotify station'}
-                className={`pixel-btn min-h-[44px] px-3 py-1.5 border border-[#2D3142] rounded-lg font-mono text-xs font-bold inline-flex items-center gap-1 ${
-                  isMusicPlaying
-                    ? 'bg-[#F4A261] text-[#2D3142]'
-                    : 'bg-[#7FB685] hover:bg-[#A3CFAB] text-[#2D3142]'
-                }`}
-              >
-                {isMusicPlaying ? (
-                  <Pause className="w-4 h-4" />
-                ) : (
-                  <Play className="w-4 h-4 fill-current" />
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => onStepStation(1)}
-                aria-label="Next Spotify station"
-                className="pixel-btn min-h-[44px] min-w-[44px] bg-[#2E3452] hover:bg-[#3A4166] border border-[#FAF8F5]/35 rounded-lg flex items-center justify-center text-[#FAF8F5]"
-              >
-                <SkipForward className="w-4 h-4" />
-              </button>
+              {activeStation && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => (onStepTrack ? onStepTrack(-1) : onStepStation(-1))}
+                    aria-label="Previous Spotify track"
+                    className="pixel-btn min-h-[42px] min-w-[40px] bg-[#2E3452] hover:bg-[#3A4166] border border-[#FAF8F5]/35 rounded-lg flex items-center justify-center text-[#FAF8F5]"
+                  >
+                    <SkipBack className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onToggleMusic}
+                    aria-label={isMusicPlaying ? 'Pause Spotify' : 'Play Spotify'}
+                    className={`pixel-btn min-h-[42px] px-2.5 py-1.5 border border-[#2D3142] rounded-lg font-mono text-xs font-bold inline-flex items-center gap-1 ${
+                      isMusicPlaying
+                        ? 'bg-[#F4A261] text-[#2D3142]'
+                        : 'bg-[#7FB685] hover:bg-[#A3CFAB] text-[#2D3142]'
+                    }`}
+                  >
+                    {isMusicPlaying ? (
+                      <Pause className="w-4 h-4" />
+                    ) : (
+                      <Play className="w-4 h-4 fill-current" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => (onStepTrack ? onStepTrack(1) : onStepStation(1))}
+                    aria-label="Next Spotify track"
+                    className="pixel-btn min-h-[42px] min-w-[40px] bg-[#2E3452] hover:bg-[#3A4166] border border-[#FAF8F5]/35 rounded-lg flex items-center justify-center text-[#FAF8F5]"
+                  >
+                    <SkipForward className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playMechanicalClick(soundEnabled);
+                      setShowPlaylistDrawer((prev) => !prev);
+                    }}
+                    aria-label={showPlaylistDrawer ? 'Minimize playlist' : 'Maximize playlist'}
+                    className={`pixel-btn min-h-[42px] min-w-[40px] border rounded-lg flex items-center justify-center ${
+                      showPlaylistDrawer
+                        ? 'bg-[#CADBFB] text-[#2D3142] border-[#2D3142]'
+                        : 'bg-[#2E3452] text-[#FAF8F5] border-[#FAF8F5]/35'
+                    }`}
+                  >
+                    {showPlaylistDrawer ? (
+                      <Minimize2 className="w-4 h-4" />
+                    ) : (
+                      <Maximize2 className="w-4 h-4" />
+                    )}
+                  </button>
+                </>
+              )}
               {mode === 'quest' && (
                 <button
                   type="button"
@@ -1268,7 +1698,7 @@ export const PixelStudyRoom: React.FC<PixelStudyRoomProps> = ({
                   }}
                   aria-label={showMobileDeckDrawer ? 'Hide deck options' : 'Show deck options'}
                   aria-expanded={showMobileDeckDrawer}
-                  className="pixel-btn min-h-[44px] min-w-[44px] bg-[#2E3452] border border-[#FAF8F5]/35 rounded-lg flex items-center justify-center text-[#CADBFB]"
+                  className="pixel-btn min-h-[42px] min-w-[40px] bg-[#2E3452] border border-[#FAF8F5]/35 rounded-lg flex items-center justify-center text-[#CADBFB]"
                 >
                   {showMobileDeckDrawer ? (
                     <ChevronDown className="w-4 h-4" />
@@ -1280,11 +1710,11 @@ export const PixelStudyRoom: React.FC<PixelStudyRoomProps> = ({
             </div>
           </div>
 
-          {/* Deck Option Strip + Desktop Transport */}
+          {/* Deck Option Strip + Paste Link + Playlist Maximize + Shuffle + Desktop Transport */}
           <div
             className={`${
               showMobileDeckDrawer ? 'flex' : 'hidden sm:flex'
-            } flex-wrap items-center gap-1.5 sm:gap-2`}
+            } flex-wrap items-center gap-1.5 sm:gap-2 shrink-0`}
           >
             {onToggleVinyl && (
               <button
@@ -1295,7 +1725,7 @@ export const PixelStudyRoom: React.FC<PixelStudyRoomProps> = ({
                   announce(showVinyl ? 'Vinyl turntable hidden' : 'Vinyl turntable shown');
                 }}
                 aria-pressed={showVinyl}
-                className={`pixel-btn min-h-[44px] sm:min-h-[38px] px-2.5 py-1 border rounded-lg font-mono text-[11px] font-bold inline-flex items-center gap-1.5 ${
+                className={`pixel-btn min-h-[40px] sm:min-h-[38px] px-2.5 py-1 border rounded-lg font-mono text-[11px] font-bold inline-flex items-center gap-1.5 ${
                   showVinyl
                     ? 'bg-[#CADBFB] text-[#2D3142] border-[#2D3142]'
                     : 'bg-[#2E3452] hover:bg-[#3A4166] text-[#FAF8F5] border-[#FAF8F5]/30'
@@ -1306,81 +1736,286 @@ export const PixelStudyRoom: React.FC<PixelStudyRoomProps> = ({
               </button>
             )}
 
-            {/* Quick Station Switcher */}
-            {stations.map((station) => {
-              const selected = station.id === activeStation.id;
-              const shortLabel =
-                station.id === 'sp-lofi'
-                  ? 'Lofi Girl'
-                  : station.id === 'sp-deepfocus'
-                  ? 'Deep Focus'
-                  : station.name;
-              return (
-                <button
-                  key={station.id}
-                  type="button"
-                  id={`study-room-station-${station.id}`}
-                  onClick={() => {
-                    onSelectStation(station.id);
-                    announce(`Tuned deck to ${shortLabel}`);
-                  }}
-                  className={`pixel-btn min-h-[44px] sm:min-h-[38px] px-2.5 py-1 border rounded-lg font-mono text-[11px] font-bold inline-flex items-center gap-1.5 max-w-[150px] ${
-                    selected
-                      ? 'bg-[#CADBFB] text-[#2D3142] border-[#2D3142]'
-                      : 'bg-[#2E3452] hover:bg-[#3A4166] text-[#FAF8F5] border-[#FAF8F5]/30'
-                  }`}
-                >
-                  <Disc3 className={`w-3 h-3 shrink-0 ${selected && isMusicPlaying ? 'animate-spin' : ''}`} />
-                  <span className="truncate">{shortLabel}</span>
-                </button>
-              );
-            })}
-
-            <div className="hidden sm:flex items-center gap-1.5 ml-1">
+            {onLoadLink && (
               <button
                 type="button"
-                id="study-room-music-prev-btn"
-                onClick={() => onStepStation(-1)}
-                aria-label="Previous Spotify station"
-                className="pixel-btn min-h-[40px] min-w-[40px] bg-[#2E3452] hover:bg-[#3A4166] border border-[#FAF8F5]/35 rounded-lg flex items-center justify-center text-[#FAF8F5]"
-              >
-                <SkipBack className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                id="study-room-music-toggle-btn"
-                onClick={onToggleMusic}
-                className={`pixel-btn min-h-[40px] px-3.5 py-1.5 border border-[#2D3142] rounded-lg font-mono text-xs font-bold inline-flex items-center gap-1.5 ${
-                  isMusicPlaying
-                    ? 'bg-[#F4A261] text-[#2D3142]'
-                    : 'bg-[#7FB685] hover:bg-[#A3CFAB] text-[#2D3142]'
+                id="study-room-paste-link-btn"
+                onClick={() => {
+                  playMechanicalClick(soundEnabled);
+                  setShowLinkForm((prev) => !prev);
+                }}
+                aria-expanded={showLinkForm}
+                className={`pixel-btn min-h-[40px] sm:min-h-[38px] px-2.5 py-1 border rounded-lg font-mono text-[11px] font-bold inline-flex items-center gap-1.5 ${
+                  showLinkForm
+                    ? 'bg-[#CADBFB] text-[#2D3142] border-[#2D3142]'
+                    : 'bg-[#2E3452] hover:bg-[#3A4166] text-[#FAF8F5] border-[#FAF8F5]/30'
                 }`}
               >
-                {isMusicPlaying ? (
+                <Link2 className="w-3 h-3 shrink-0" />
+                <span>Paste Link</span>
+              </button>
+            )}
+
+            {stations.length > 1 &&
+              stations.map((station) => {
+                const selected = station.id === activeStation?.id;
+                return (
+                  <button
+                    key={station.id}
+                    type="button"
+                    id={`study-room-station-${station.id}`}
+                    onClick={() => {
+                      onSelectStation(station.id);
+                      announce(`Tuned deck to ${station.name}`);
+                    }}
+                    className={`pixel-btn min-h-[40px] sm:min-h-[38px] px-2.5 py-1 border rounded-lg font-mono text-[11px] font-bold inline-flex items-center gap-1.5 max-w-[140px] ${
+                      selected
+                        ? 'bg-[#CADBFB] text-[#2D3142] border-[#2D3142]'
+                        : 'bg-[#2E3452] hover:bg-[#3A4166] text-[#FAF8F5] border-[#FAF8F5]/30'
+                    }`}
+                  >
+                    <Disc3 className={`w-3 h-3 shrink-0 ${selected && isMusicPlaying ? 'animate-spin' : ''}`} />
+                    <span className="truncate">{station.name}</span>
+                  </button>
+                );
+              })}
+
+            {activeStation && onToggleShuffle && playlistTracks.length > 1 && (
+              <button
+                type="button"
+                id="study-room-shuffle-btn"
+                onClick={() => {
+                  onToggleShuffle();
+                  announce(isShuffled ? 'Shuffle off' : 'Playlist shuffled');
+                }}
+                aria-pressed={isShuffled}
+                className={`pixel-btn min-h-[40px] sm:min-h-[38px] px-2.5 py-1 border rounded-lg font-mono text-[11px] font-bold inline-flex items-center gap-1.5 ${
+                  isShuffled
+                    ? 'bg-[#F8C390] text-[#2D3142] border-[#2D3142]'
+                    : 'bg-[#2E3452] hover:bg-[#3A4166] text-[#FAF8F5] border-[#FAF8F5]/30'
+                }`}
+              >
+                <Shuffle className="w-3 h-3 shrink-0" />
+                <span>{isShuffled ? 'Shuffled' : 'Shuffle'}</span>
+              </button>
+            )}
+
+            {activeStation && (
+              <button
+                type="button"
+                id="study-room-playlist-maximize-btn"
+                onClick={() => {
+                  playMechanicalClick(soundEnabled);
+                  setShowPlaylistDrawer((prev) => !prev);
+                }}
+                aria-expanded={showPlaylistDrawer}
+                title={showPlaylistDrawer ? 'Minimize playlist' : 'Maximize playlist (5 songs view)'}
+                className={`pixel-btn min-h-[40px] sm:min-h-[38px] px-2.5 py-1 border rounded-lg font-mono text-[11px] font-bold inline-flex items-center gap-1.5 ${
+                  showPlaylistDrawer
+                    ? 'bg-[#CADBFB] text-[#2D3142] border-[#2D3142]'
+                    : 'bg-[#2E3452] hover:bg-[#3A4166] text-[#FAF8F5] border-[#FAF8F5]/30'
+                }`}
+              >
+                {showPlaylistDrawer ? (
                   <>
-                    <Pause className="w-4 h-4" />
-                    <span>Pause</span>
+                    <Minimize2 className="w-3 h-3 shrink-0" />
+                    <span>Minimize</span>
                   </>
                 ) : (
                   <>
-                    <Play className="w-4 h-4 fill-current" />
-                    <span>{showVinyl ? 'Spin' : 'Play'}</span>
+                    <Maximize2 className="w-3 h-3 shrink-0" />
+                    <span>Playlist</span>
                   </>
                 )}
               </button>
-              <button
-                type="button"
-                id="study-room-music-next-btn"
-                onClick={() => onStepStation(1)}
-                aria-label="Next Spotify station"
-                className="pixel-btn min-h-[40px] min-w-[40px] bg-[#2E3452] hover:bg-[#3A4166] border border-[#FAF8F5]/35 rounded-lg flex items-center justify-center text-[#FAF8F5]"
-              >
-                <SkipForward className="w-4 h-4" />
-              </button>
-            </div>
+            )}
+
+            {activeStation && (
+              <div className="hidden sm:flex items-center gap-1.5 ml-1">
+                <button
+                  type="button"
+                  id="study-room-music-prev-btn"
+                  onClick={() => (onStepTrack ? onStepTrack(-1) : onStepStation(-1))}
+                  aria-label={onStepTrack ? 'Previous song' : 'Previous station'}
+                  className="pixel-btn min-h-[38px] min-w-[38px] bg-[#2E3452] hover:bg-[#3A4166] border border-[#FAF8F5]/35 rounded-lg flex items-center justify-center text-[#FAF8F5]"
+                >
+                  <SkipBack className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  id="study-room-music-toggle-btn"
+                  onClick={onToggleMusic}
+                  className={`pixel-btn min-h-[38px] px-3 py-1.5 border border-[#2D3142] rounded-lg font-mono text-xs font-bold inline-flex items-center gap-1.5 ${
+                    isMusicPlaying
+                      ? 'bg-[#F4A261] text-[#2D3142]'
+                      : 'bg-[#7FB685] hover:bg-[#A3CFAB] text-[#2D3142]'
+                  }`}
+                >
+                  {isMusicPlaying ? (
+                    <>
+                      <Pause className="w-4 h-4" />
+                      <span>Pause</span>
+                    </>
+                  ) : (
+                    <>
+                      <Play className="w-4 h-4 fill-current" />
+                      <span>{showVinyl ? 'Spin' : 'Play'}</span>
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  id="study-room-music-next-btn"
+                  onClick={() => (onStepTrack ? onStepTrack(1) : onStepStation(1))}
+                  aria-label={onStepTrack ? 'Next song' : 'Next station'}
+                  className="pixel-btn min-h-[38px] min-w-[38px] bg-[#2E3452] hover:bg-[#3A4166] border border-[#FAF8F5]/35 rounded-lg flex items-center justify-center text-[#FAF8F5]"
+                >
+                  <SkipForward className="w-4 h-4" />
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </footer>
+
+      {/* ===================================================================== */}
+      {/* 4. ZEN COMMITMENT GUARD / SAFE EXIT MODAL (Quest Mode Only)           */}
+      {/* ===================================================================== */}
+      {mode === 'quest' && showExitGuardModal && (
+        <div
+          id="zen-exit-guard-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="zen-exit-guard-title"
+          className="fixed inset-0 z-40 bg-[#141728]/80 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
+        >
+          <div className="w-full max-w-md bg-[#FAF8F5] text-[#2D3142] border-2 border-[#2D3142] rounded-xl p-4 sm:p-5 pixel-shadow-lg space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-1 min-w-0">
+                <div className="flex items-center gap-1.5 font-mono text-xs font-bold text-[#2D3142]">
+                  {exitStatus.isDone ? (
+                    <CheckCircle2 className="w-4 h-4 text-[#35693F] shrink-0" />
+                  ) : (
+                    <Lock className="w-4 h-4 text-[#8E4E14] shrink-0" />
+                  )}
+                  <h2 id="zen-exit-guard-title" className="text-base font-bold">
+                    {exitStatus.isDone ? 'Ready to Exit Safely' : 'Stay in Zen Focus'}
+                  </h2>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5 font-mono text-xs text-[#2D3142]/75 tabular-nums">
+                  <span>{formatMMSS(exitStatus.remainingSeconds)} left in sprint</span>
+                  {exitStatus.totalSubtasks > 0 && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span>
+                        {exitStatus.doneSubtasks}/{exitStatus.totalSubtasks} subtasks done
+                      </span>
+                    </>
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowExitGuardModal(false)}
+                aria-label="Stay in Zen Study Room"
+                className="min-h-[36px] min-w-[36px] p-1.5 hover:bg-[#E4DFD5] border border-[#2D3142]/30 rounded-lg flex items-center justify-center text-[#2D3142]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="font-sans text-sm text-[#2D3142]/85 leading-relaxed">
+              {exitStatus.isDone
+                ? `All subtasks are complete. Finish and claim your rewards to exit Zen Mode safely, or pause for now.`
+                : `${pet.name} is focusing alongside you. Stay until the timer or task finishes to keep your XP and treats intact.`}
+            </p>
+
+            {/* Primary Safe Options */}
+            <div className="space-y-2">
+              {!exitStatus.isDone && (
+                <button
+                  type="button"
+                  id="zen-guard-stay-btn"
+                  onClick={() => {
+                    playMechanicalClick(soundEnabled);
+                    setShowExitGuardModal(false);
+                  }}
+                  className="pixel-btn w-full min-h-[44px] px-4 py-2 bg-[#7FB685] hover:bg-[#A3CFAB] border-2 border-[#2D3142] rounded-lg font-mono text-xs font-bold text-[#2D3142] whitespace-nowrap"
+                >
+                  Stay &amp; Keep Focusing
+                </button>
+              )}
+
+              {exitStatus.canMarkTaskDone && (
+                <button
+                  type="button"
+                  id="zen-guard-complete-task-btn"
+                  onClick={handleConfirmCompleteAndExit}
+                  className={`pixel-btn w-full min-h-[44px] px-4 py-2 border-2 border-[#2D3142] rounded-lg font-mono text-xs font-bold text-[#2D3142] inline-flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                    exitStatus.isDone
+                      ? 'bg-[#7FB685] hover:bg-[#A3CFAB]'
+                      : 'bg-[#CADBFB] hover:bg-[#B4C5E4]'
+                  }`}
+                >
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>Complete Task &amp; Exit Safely</span>
+                </button>
+              )}
+
+              {exitStatus.isDone && (
+                <button
+                  type="button"
+                  id="zen-guard-pause-safe-btn"
+                  onClick={handleConfirmBreakSafeExit}
+                  className="pixel-btn w-full min-h-[44px] px-4 py-2 bg-[#F2EFE9] hover:bg-[#E4DFD5] border-2 border-[#2D3142] rounded-lg font-mono text-xs font-bold text-[#2D3142] whitespace-nowrap"
+                >
+                  Pause &amp; Exit Safely (No Penalty)
+                </button>
+              )}
+            </div>
+
+            {/* Early Exit Penalty Zone (only shown when neither task nor timer is done) */}
+            {!exitStatus.isDone && (
+              <div className="pt-3 border-t border-[#2D3142]/20 space-y-2.5">
+                <div className="flex items-start gap-2 text-xs text-[#BA1A1A] font-sans">
+                  <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
+                  <div className="space-y-0.5">
+                    <div className="font-mono font-bold text-[11px]">Early Exit Penalty</div>
+                    <p className="text-[#2D3142]/80 leading-snug">
+                      Leaving now forfeits the completion bonus,{' '}
+                      {penaltyPreview.expLost > 0
+                        ? `deducts ${penaltyPreview.expLost} EXP`
+                        : 'drains focus energy'}
+                      {penaltyPreview.treatsLost > 0
+                        ? ` and ${penaltyPreview.treatsLost} ${speciesConfig.foodName.toLowerCase()}`
+                        : ''}
+                      , and leaves {pet.name} hungry.
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  id="zen-guard-penalty-exit-btn"
+                  disabled={exitCooldownSec > 0}
+                  onClick={handleConfirmPenalizedExit}
+                  className={`pixel-btn w-full min-h-[44px] px-4 py-2 border-2 rounded-lg font-mono text-xs font-bold tabular-nums whitespace-nowrap transition-colors ${
+                    exitCooldownSec > 0
+                      ? 'bg-[#E4DFD5] border-[#2D3142]/40 text-[#2D3142]/60 cursor-not-allowed'
+                      : 'bg-[#FFF1F0] hover:bg-[#FFDAD6] border-[#BA1A1A] text-[#BA1A1A]'
+                  }`}
+                >
+                  {exitCooldownSec > 0
+                    ? `Reflect before leaving (${exitCooldownSec}s)...`
+                    : penaltyPreview.expLost > 0
+                    ? `Leave Early (-${penaltyPreview.expLost} XP${penaltyPreview.treatsLost > 0 ? ', -1 Treat' : ''})`
+                    : 'Leave Early (Pet Becomes Hungry)'}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -1,9 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Calendar as CalendarIcon,
   List as ListIcon,
+  Archive as ArchiveIcon,
   Plus,
   Check,
+  Pencil,
   Trash2,
   ChevronLeft,
   ChevronRight,
@@ -23,18 +25,22 @@ import {
   formatTime24ToDisplay,
   getCountdownBadge,
   getMilestoneTimestamp,
+  isMilestoneArchived,
 } from '../utils/deadlines';
+
+interface MilestoneInput {
+  title: string;
+  kind: MilestoneKind;
+  date: string;
+  time?: string;
+  courseOrNote?: string;
+}
 
 interface DeadlinesBoardProps {
   tasks: TaskItem[];
   milestones: MilestoneDeadline[];
-  onAddMilestone: (params: {
-    title: string;
-    kind: MilestoneKind;
-    date: string;
-    time?: string;
-    courseOrNote?: string;
-  }) => void;
+  onAddMilestone: (params: MilestoneInput) => void;
+  onUpdateMilestone?: (id: string, updates: MilestoneInput) => void;
   onToggleMilestone: (id: string) => void;
   onDeleteMilestone: (id: string) => void;
   onStartFocusOnTask: (task: TaskItem) => void;
@@ -47,14 +53,16 @@ export const DeadlinesBoard: React.FC<DeadlinesBoardProps> = ({
   tasks,
   milestones,
   onAddMilestone,
+  onUpdateMilestone,
   onToggleMilestone,
   onDeleteMilestone,
   onStartFocusOnTask,
   soundEnabled,
 }) => {
-  const [viewMode, setViewMode] = useState<'list' | 'calendar'>('list');
+  const [viewMode, setViewMode] = useState<'list' | 'calendar' | 'archive'>('list');
   const [categoryFilter, setCategoryFilter] = useState<'all' | 'milestones' | 'work'>('all');
   const [showAddForm, setShowAddForm] = useState(false);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   // Add Milestone form state
   const [newTitle, setNewTitle] = useState('');
@@ -63,30 +71,61 @@ export const DeadlinesBoard: React.FC<DeadlinesBoardProps> = ({
   const [newTime, setNewTime] = useState('');
   const [newCourse, setNewCourse] = useState('');
 
+  // Inline Edit Milestone state
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editKind, setEditKind] = useState<MilestoneKind>('exam');
+  const [editDate, setEditDate] = useState('');
+  const [editTime, setEditTime] = useState('');
+  const [editCourse, setEditCourse] = useState('');
+
+  // Live clock so milestones past their date & time move to Archive automatically
+  useEffect(() => {
+    const syncNow = () => setNowMs(Date.now());
+    const timer = window.setInterval(syncNow, 15000);
+    window.addEventListener('focus', syncNow);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', syncNow);
+    };
+  }, []);
+
   // Calendar state
-  const today = new Date();
+  const today = new Date(nowMs);
   const todayKey = formatLocalDateKey(today);
   const [calYear, setCalYear] = useState(today.getFullYear());
   const [calMonth, setCalMonth] = useState(today.getMonth());
   const [selectedDateKey, setSelectedDateKey] = useState<string>(todayKey);
 
-  // Sort active & completed milestones chronologically
-  const sortedMilestones = useMemo(() => {
-    return [...milestones].sort((a, b) => {
-      if (Boolean(a.completed) !== Boolean(b.completed)) {
-        return a.completed ? 1 : -1;
-      }
-      return getMilestoneTimestamp(a) - getMilestoneTimestamp(b);
-    });
-  }, [milestones]);
+  // Partition milestones into upcoming/active list vs. past-deadline archive
+  const activeMilestones = useMemo(() => {
+    return milestones
+      .filter((m) => !isMilestoneArchived(m, nowMs))
+      .sort((a, b) => {
+        if (Boolean(a.completed) !== Boolean(b.completed)) {
+          return a.completed ? 1 : -1;
+        }
+        return getMilestoneTimestamp(a) - getMilestoneTimestamp(b);
+      });
+  }, [milestones, nowMs]);
+
+  const archivedMilestones = useMemo(() => {
+    return milestones
+      .filter((m) => isMilestoneArchived(m, nowMs))
+      .sort((a, b) => {
+        const ta = b.archivedAt ?? getMilestoneTimestamp(b);
+        const tb = a.archivedAt ?? getMilestoneTimestamp(a);
+        return ta - tb;
+      });
+  }, [milestones, nowMs]);
 
   const activeMilestonesCount = useMemo(
-    () => milestones.filter((m) => !m.completed).length,
-    [milestones]
+    () => activeMilestones.filter((m) => !m.completed).length,
+    [activeMilestones]
   );
 
   // Work deadlines from active tasks
-  const workDeadlines = useMemo(() => extractWorkDeadlines(tasks), [tasks]);
+  const workDeadlines = useMemo(() => extractWorkDeadlines(tasks, new Date(nowMs)), [tasks, nowMs]);
 
   // Group events by YYYY-MM-DD for Calendar view
   const eventsByDate = useMemo(() => {
@@ -103,7 +142,8 @@ export const DeadlinesBoard: React.FC<DeadlinesBoardProps> = ({
       return map[key];
     };
 
-    for (const ms of sortedMilestones) {
+    const allSorted = [...activeMilestones, ...archivedMilestones];
+    for (const ms of allSorted) {
       if (ms.date) {
         ensure(ms.date).milestones.push(ms);
       }
@@ -116,7 +156,7 @@ export const DeadlinesBoard: React.FC<DeadlinesBoardProps> = ({
     }
 
     return map;
-  }, [sortedMilestones, workDeadlines]);
+  }, [activeMilestones, archivedMilestones, workDeadlines]);
 
   // Build calendar cells
   const calendarDays = useMemo(() => {
@@ -167,6 +207,35 @@ export const DeadlinesBoard: React.FC<DeadlinesBoardProps> = ({
     setShowAddForm(false);
   };
 
+  const handleStartEdit = (ms: MilestoneDeadline) => {
+    playMechanicalClick(soundEnabled);
+    setEditingId(ms.id);
+    setEditTitle(ms.title);
+    setEditKind(ms.kind);
+    setEditDate(ms.date);
+    setEditTime(ms.time || '');
+    setEditCourse(ms.courseOrNote || '');
+  };
+
+  const handleCancelEdit = () => {
+    playMechanicalClick(soundEnabled);
+    setEditingId(null);
+  };
+
+  const handleSaveEdit = (e: React.FormEvent, id: string) => {
+    e.preventDefault();
+    if (!onUpdateMilestone || !editTitle.trim() || !editDate) return;
+    playMechanicalClick(soundEnabled);
+    onUpdateMilestone(id, {
+      title: editTitle.trim(),
+      kind: editKind,
+      date: editDate,
+      time: editTime || undefined,
+      courseOrNote: editCourse.trim() || undefined,
+    });
+    setEditingId(null);
+  };
+
   const shiftMonth = (delta: number) => {
     playMechanicalClick(soundEnabled);
     const next = new Date(calYear, calMonth + delta, 1);
@@ -181,6 +250,113 @@ export const DeadlinesBoard: React.FC<DeadlinesBoardProps> = ({
     if (tone === 'upcoming') return 'bg-[#EBF3EC] text-[#35693F] border-[#35693F]/50';
     return 'bg-[#F2EFE9] text-[#2D3142]/70 border-[#2D3142]/30';
   };
+
+  const renderInlineEditForm = (msId: string) => (
+    <form
+      onSubmit={(e) => handleSaveEdit(e, msId)}
+      className="w-full bg-[#FFF7ED] border border-[#2D3142] p-2.5 rounded-xs space-y-2"
+    >
+      <div className="flex items-center justify-between">
+        <span className="font-mono text-[10px] font-bold text-[#2D3142] uppercase">
+          Edit Deadline
+        </span>
+        <button
+          type="button"
+          onClick={handleCancelEdit}
+          aria-label="Cancel editing"
+          className="p-0.5 text-[#2D3142]/60 hover:text-[#2D3142]"
+        >
+          <X className="w-3.5 h-3.5" />
+        </button>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <div className="sm:col-span-2">
+          <label className="block font-mono text-[10px] font-bold text-[#2D3142] mb-0.5">
+            Title:
+          </label>
+          <input
+            type="text"
+            required
+            value={editTitle}
+            onChange={(e) => setEditTitle(e.target.value)}
+            className="w-full min-h-[32px] px-2 py-1 bg-[#FAF8F5] border border-[#2D3142] font-sans text-xs text-[#2D3142]"
+          />
+        </div>
+
+        <div>
+          <label className="block font-mono text-[10px] font-bold text-[#2D3142] mb-0.5">
+            Type:
+          </label>
+          <select
+            value={editKind}
+            onChange={(e) => setEditKind(e.target.value as MilestoneKind)}
+            className="w-full min-h-[32px] px-2 py-1 bg-[#FAF8F5] border border-[#2D3142] font-mono text-xs font-bold text-[#2D3142]"
+          >
+            <option value="exam">Exam</option>
+            <option value="lab_eval">Lab Eval</option>
+            <option value="quiz">Quiz</option>
+            <option value="submission">Submission / Demo</option>
+            <option value="other">Other Event</option>
+          </select>
+        </div>
+
+        <div>
+          <label className="block font-mono text-[10px] font-bold text-[#2D3142] mb-0.5">
+            Course / Room:
+          </label>
+          <input
+            type="text"
+            value={editCourse}
+            onChange={(e) => setEditCourse(e.target.value)}
+            placeholder="Optional"
+            className="w-full min-h-[32px] px-2 py-1 bg-[#FAF8F5] border border-[#2D3142] font-sans text-xs text-[#2D3142]"
+          />
+        </div>
+
+        <div>
+          <label className="block font-mono text-[10px] font-bold text-[#2D3142] mb-0.5">
+            Date:
+          </label>
+          <input
+            type="date"
+            required
+            value={editDate}
+            onChange={(e) => setEditDate(e.target.value)}
+            className="w-full min-h-[32px] px-2 py-1 bg-[#FAF8F5] border border-[#2D3142] font-mono text-xs text-[#2D3142]"
+          />
+        </div>
+
+        <div>
+          <label className="block font-mono text-[10px] font-bold text-[#2D3142] mb-0.5">
+            Time (Optional):
+          </label>
+          <input
+            type="time"
+            value={editTime}
+            onChange={(e) => setEditTime(e.target.value)}
+            className="w-full min-h-[32px] px-2 py-1 bg-[#FAF8F5] border border-[#2D3142] font-mono text-xs text-[#2D3142]"
+          />
+        </div>
+      </div>
+
+      <div className="flex items-center justify-end gap-1.5 pt-0.5">
+        <button
+          type="button"
+          onClick={handleCancelEdit}
+          className="pixel-btn px-2.5 py-1 bg-[#F2EFE9] hover:bg-[#E4DFD5] border border-[#2D3142] font-mono text-[10px] font-bold text-[#2D3142] rounded-xs"
+        >
+          Cancel
+        </button>
+        <button
+          type="submit"
+          className="pixel-btn px-3 py-1 bg-[#7FB685] hover:bg-[#A3CFAB] border border-[#2D3142] font-mono text-[10px] font-bold text-[#2D3142] rounded-xs"
+        >
+          Save Changes
+        </button>
+      </div>
+    </form>
+  );
 
   return (
     <div id="deadlines-board" className="bg-[#FAF8F5] border-2 border-[#2D3142] p-3.5 sm:p-5 pixel-shadow space-y-3">
@@ -202,7 +378,7 @@ export const DeadlinesBoard: React.FC<DeadlinesBoardProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          {/* List vs Calendar Switcher */}
+          {/* List vs Calendar vs Archive Switcher */}
           <div className="flex items-center bg-[#F2EFE9] border-2 border-[#2D3142] p-0.5 rounded-xs">
             <button
               type="button"
@@ -231,6 +407,20 @@ export const DeadlinesBoard: React.FC<DeadlinesBoardProps> = ({
             >
               <CalendarIcon className="w-3 h-3" />
               <span>Calendar</span>
+            </button>
+            <button
+              type="button"
+              id="deadlines-view-archive-btn"
+              onClick={() => {
+                playMechanicalClick(soundEnabled);
+                setViewMode('archive');
+              }}
+              className={`px-2.5 py-1 font-mono text-[10px] font-bold rounded-xs flex items-center gap-1 transition-colors ${
+                viewMode === 'archive' ? 'bg-[#F8C390] text-[#2D3142]' : 'text-[#2D3142]/70 hover:text-[#2D3142]'
+              }`}
+            >
+              <ArchiveIcon className="w-3 h-3" />
+              <span>Archive ({archivedMilestones.length})</span>
             </button>
           </div>
 
@@ -346,36 +536,38 @@ export const DeadlinesBoard: React.FC<DeadlinesBoardProps> = ({
         </form>
       )}
 
-      {/* Category Filter Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {[
-            { id: 'all' as const, label: 'All Deadlines' },
-            { id: 'milestones' as const, label: '🎓 Exams / Lab Evals / Quizzes' },
-            { id: 'work' as const, label: '🛠️ Completing Work Deadlines' },
-          ].map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              id={`deadlines-filter-${tab.id}`}
-              onClick={() => {
-                playMechanicalClick(soundEnabled);
-                setCategoryFilter(tab.id);
-              }}
-              className={`pixel-btn px-2.5 py-1 border border-[#2D3142] font-mono text-[10px] font-bold rounded-xs ${
-                categoryFilter === tab.id
-                  ? 'bg-[#2D3142] text-[#FAF8F5]'
-                  : 'bg-[#F2EFE9] text-[#2D3142]/80 hover:bg-[#CADBFB]'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
+      {/* Category Filter Bar (shown in List & Calendar views) */}
+      {viewMode !== 'archive' && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {[
+              { id: 'all' as const, label: 'All Deadlines' },
+              { id: 'milestones' as const, label: '🎓 Exams / Lab Evals / Quizzes' },
+              { id: 'work' as const, label: '🛠️ Completing Work Deadlines' },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                id={`deadlines-filter-${tab.id}`}
+                onClick={() => {
+                  playMechanicalClick(soundEnabled);
+                  setCategoryFilter(tab.id);
+                }}
+                className={`pixel-btn px-2.5 py-1 border border-[#2D3142] font-mono text-[10px] font-bold rounded-xs ${
+                  categoryFilter === tab.id
+                    ? 'bg-[#2D3142] text-[#FAF8F5]'
+                    : 'bg-[#F2EFE9] text-[#2D3142]/80 hover:bg-[#CADBFB]'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+          <span className="font-sans text-[11px] text-[#2D3142]/65">
+            Past exams &amp; evals auto-move to Archive once their date/time passes
+          </span>
         </div>
-        <span className="font-sans text-[11px] text-[#2D3142]/65">
-          Test dates & evals kept separate from your daily work deadlines
-        </span>
-      </div>
+      )}
 
       {/* VIEW 1: LIST VIEW */}
       {viewMode === 'list' && (
@@ -392,31 +584,63 @@ export const DeadlinesBoard: React.FC<DeadlinesBoardProps> = ({
                   <GraduationCap className="w-3.5 h-3.5" />
                   <span>EXAMS, LAB EVALS &amp; QUIZZES</span>
                 </span>
-                <span className="font-mono text-[10px] text-[#2D3142]/65">
-                  {sortedMilestones.length} tracked
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-[10px] text-[#2D3142]/65">
+                    {activeMilestones.length} upcoming
+                  </span>
+                  {archivedMilestones.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playMechanicalClick(soundEnabled);
+                        setViewMode('archive');
+                      }}
+                      className="font-mono text-[10px] font-bold text-[#8E4E14] hover:underline"
+                    >
+                      Archive ({archivedMilestones.length})
+                    </button>
+                  )}
+                </div>
               </div>
 
-              {sortedMilestones.length === 0 ? (
+              {activeMilestones.length === 0 ? (
                 <div className="p-4 text-center bg-[#F2EFE9]/60 border border-dashed border-[#2D3142]/30 rounded-xs space-y-1.5">
                   <p className="font-mono text-[11px] font-bold text-[#2D3142]/75">
-                    No exams, lab evals, or quizzes added yet.
+                    No upcoming exams, lab evals, or quizzes scheduled.
                   </p>
-                  <button
-                    type="button"
-                    onClick={() => setShowAddForm(true)}
-                    className="font-mono text-[10px] font-bold underline text-[#35693F]"
-                  >
-                    + Add your first exam or quiz date
-                  </button>
+                  <div className="flex flex-wrap items-center justify-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setShowAddForm(true)}
+                      className="font-mono text-[10px] font-bold underline text-[#35693F]"
+                    >
+                      + Add an exam or quiz date
+                    </button>
+                    {archivedMilestones.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playMechanicalClick(soundEnabled);
+                          setViewMode('archive');
+                        }}
+                        className="font-mono text-[10px] font-bold underline text-[#8E4E14]"
+                      >
+                        View {archivedMilestones.length} past in Archive
+                      </button>
+                    )}
+                  </div>
                 </div>
               ) : (
                 <div className="space-y-2 max-h-72 overflow-y-auto pr-0.5">
-                  {sortedMilestones.map((ms) => {
+                  {activeMilestones.map((ms) => {
                     const meta = MILESTONE_KIND_META[ms.kind] || MILESTONE_KIND_META.other;
                     const ts = getMilestoneTimestamp(ms);
-                    const badge = getCountdownBadge(ms.date, ts);
+                    const badge = getCountdownBadge(ms.date, ts, new Date(nowMs));
                     const dateFormatted = formatDeadlineDisplay(ms.time ? `${ms.date} ${ms.time}` : ms.date);
+
+                    if (editingId === ms.id) {
+                      return <div key={ms.id}>{renderInlineEditForm(ms.id)}</div>;
+                    }
 
                     return (
                       <div
@@ -472,17 +696,31 @@ export const DeadlinesBoard: React.FC<DeadlinesBoardProps> = ({
                           </div>
                         </div>
 
-                        <button
-                          type="button"
-                          onClick={() => {
-                            playMechanicalClick(soundEnabled);
-                            onDeleteMilestone(ms.id);
-                          }}
-                          title="Delete event deadline"
-                          className="p-1 text-[#2D3142]/45 hover:text-[#BA1A1A] shrink-0"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {onUpdateMilestone && (
+                            <button
+                              type="button"
+                              onClick={() => handleStartEdit(ms)}
+                              title="Edit exam / quiz / eval"
+                              aria-label={`Edit ${ms.title}`}
+                              className="p-1 text-[#2D3142]/55 hover:text-[#2D3142] hover:bg-[#CADBFB]/50 rounded-xs"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playMechanicalClick(soundEnabled);
+                              onDeleteMilestone(ms.id);
+                            }}
+                            title="Delete event deadline"
+                            aria-label={`Delete ${ms.title}`}
+                            className="p-1 text-[#2D3142]/45 hover:text-[#BA1A1A]"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
                     );
                   })}
@@ -513,7 +751,7 @@ export const DeadlinesBoard: React.FC<DeadlinesBoardProps> = ({
               ) : (
                 <div className="space-y-2 max-h-72 overflow-y-auto pr-0.5">
                   {workDeadlines.map(({ task, dateKey, timestamp }) => {
-                    const badge = getCountdownBadge(dateKey, timestamp);
+                    const badge = getCountdownBadge(dateKey, timestamp, new Date(nowMs));
                     const minsLeft = task.remainingMinutes ?? task.estimatedMinutes;
                     return (
                       <div
@@ -631,7 +869,10 @@ export const DeadlinesBoard: React.FC<DeadlinesBoardProps> = ({
               }
 
               const dayData = eventsByDate[cell.dateKey];
-              const msItems = categoryFilter === 'work' ? [] : (dayData?.milestones || []).filter((m) => !m.completed);
+              const msItems =
+                categoryFilter === 'work'
+                  ? []
+                  : (dayData?.milestones || []).filter((m) => !m.completed && !isMilestoneArchived(m, nowMs));
               const workItems = categoryFilter === 'milestones' ? [] : (dayData?.work || []);
               const isSelected = selectedDateKey === cell.dateKey;
               const isToday = todayKey === cell.dateKey;
@@ -703,17 +944,32 @@ export const DeadlinesBoard: React.FC<DeadlinesBoardProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {selectedDayEvents.milestones.map((ms) => {
                   const meta = MILESTONE_KIND_META[ms.kind] || MILESTONE_KIND_META.other;
+                  const archived = isMilestoneArchived(ms, nowMs);
+
+                  if (editingId === ms.id) {
+                    return <div key={ms.id}>{renderInlineEditForm(ms.id)}</div>;
+                  }
+
                   return (
                     <div
                       key={ms.id}
-                      className="p-2 bg-[#FFFDF9] border border-[#2D3142] rounded-xs flex items-start justify-between gap-2"
+                      className={`p-2 border border-[#2D3142] rounded-xs flex items-start justify-between gap-2 ${
+                        archived ? 'bg-[#E4DFD5]/65' : 'bg-[#FFFDF9]'
+                      }`}
                     >
                       <div className="min-w-0">
-                        <span
-                          className={`inline-block font-mono text-[9px] font-bold px-1 border border-[#2D3142] rounded-2xs ${meta.badgeBg} ${meta.badgeText}`}
-                        >
-                          {meta.shortLabel}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1">
+                          <span
+                            className={`inline-block font-mono text-[9px] font-bold px-1 border border-[#2D3142] rounded-2xs ${meta.badgeBg} ${meta.badgeText}`}
+                          >
+                            {meta.shortLabel}
+                          </span>
+                          {archived && (
+                            <span className="inline-block font-mono text-[9px] font-bold px-1 bg-[#E4DFD5] border border-[#2D3142]/50 rounded-2xs text-[#2D3142]/80">
+                              ARCHIVED
+                            </span>
+                          )}
+                        </div>
                         <p className="font-mono text-xs font-bold text-[#2D3142] mt-0.5 break-words">
                           {ms.title}
                         </p>
@@ -722,13 +978,26 @@ export const DeadlinesBoard: React.FC<DeadlinesBoardProps> = ({
                           {ms.courseOrNote ? ` · ${ms.courseOrNote}` : ''}
                         </p>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => onToggleMilestone(ms.id)}
-                        className="font-mono text-[10px] font-bold px-1.5 py-0.5 bg-[#FAF8F5] border border-[#2D3142] rounded-xs shrink-0"
-                      >
-                        {ms.completed ? 'Undo' : 'Done'}
-                      </button>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {onUpdateMilestone && (
+                          <button
+                            type="button"
+                            onClick={() => handleStartEdit(ms)}
+                            title="Edit deadline"
+                            aria-label={`Edit ${ms.title}`}
+                            className="p-1 bg-[#FAF8F5] border border-[#2D3142]/40 rounded-xs text-[#2D3142]/70 hover:text-[#2D3142]"
+                          >
+                            <Pencil className="w-3 h-3" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => onToggleMilestone(ms.id)}
+                          className="font-mono text-[10px] font-bold px-1.5 py-0.5 bg-[#FAF8F5] border border-[#2D3142] rounded-xs shrink-0"
+                        >
+                          {ms.completed ? 'Undo' : 'Done'}
+                        </button>
+                      </div>
                     </div>
                   );
                 })}
@@ -761,6 +1030,105 @@ export const DeadlinesBoard: React.FC<DeadlinesBoardProps> = ({
               </div>
             )}
           </div>
+        </div>
+      )}
+
+      {/* VIEW 3: DEDICATED EXAMS, LAB EVALS & QUIZZES ARCHIVE */}
+      {viewMode === 'archive' && (
+        <div className="bg-[#FFFDF9] border-2 border-[#2D3142] p-3 rounded-xs space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2D3142]/20 pb-2">
+            <div>
+              <div className="font-mono text-[11px] font-bold text-[#2D3142] flex items-center gap-1.5">
+                <ArchiveIcon className="w-3.5 h-3.5 text-[#8E4E14]" />
+                <span>PAST EXAMS, LAB EVALS &amp; QUIZZES ARCHIVE</span>
+              </div>
+              <p className="font-sans text-[11px] text-[#2D3142]/70 mt-0.5">
+                Deadlines move here automatically once their scheduled date and time have passed. Edit the date/time to bring one back to the active list.
+              </p>
+            </div>
+            <span className="font-mono text-[10px] font-bold px-2 py-0.5 bg-[#F2EFE9] border border-[#2D3142] rounded-xs text-[#2D3142]">
+              {archivedMilestones.length} archived
+            </span>
+          </div>
+
+          {archivedMilestones.length === 0 ? (
+            <div className="p-5 text-center bg-[#F2EFE9]/60 border border-dashed border-[#2D3142]/30 rounded-xs space-y-1">
+              <p className="font-mono text-[11px] font-bold text-[#2D3142]/75">
+                No past exams, lab evals, or quizzes archived yet.
+              </p>
+              <p className="font-sans text-[11px] text-[#2D3142]/60">
+                Once an event passes its date and time, it is cleared from your active list and stored here automatically.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-2 max-h-80 overflow-y-auto pr-0.5">
+              {archivedMilestones.map((ms) => {
+                const meta = MILESTONE_KIND_META[ms.kind] || MILESTONE_KIND_META.other;
+                const dateFormatted = formatDeadlineDisplay(ms.time ? `${ms.date} ${ms.time}` : ms.date);
+
+                if (editingId === ms.id) {
+                  return <div key={ms.id}>{renderInlineEditForm(ms.id)}</div>;
+                }
+
+                return (
+                  <div
+                    key={ms.id}
+                    className="p-2.5 bg-[#F2EFE9]/80 border border-[#2D3142] rounded-xs flex items-start justify-between gap-2"
+                  >
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`font-mono text-[9px] font-bold px-1.5 py-0.2 border border-[#2D3142] rounded-2xs ${meta.badgeBg} ${meta.badgeText}`}
+                        >
+                          {meta.shortLabel}
+                        </span>
+                        <span className="font-mono text-[9px] font-bold px-1.5 py-0.2 bg-[#E4DFD5] border border-[#2D3142]/50 rounded-2xs text-[#2D3142]/80">
+                          {ms.completed ? 'COMPLETED · ARCHIVED' : 'PAST DATE · ARCHIVED'}
+                        </span>
+                      </div>
+                      <p className="font-mono text-xs font-bold text-[#2D3142] break-words">
+                        {ms.title}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2 font-sans text-[10px] text-[#2D3142]/75">
+                        <span className="flex items-center gap-1 font-mono">
+                          <Clock className="w-2.5 h-2.5" />
+                          {dateFormatted}
+                        </span>
+                        {ms.courseOrNote && <span>· {ms.courseOrNote}</span>}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      {onUpdateMilestone && (
+                        <button
+                          type="button"
+                          onClick={() => handleStartEdit(ms)}
+                          title="Edit or reschedule deadline"
+                          aria-label={`Edit ${ms.title}`}
+                          className="pixel-btn px-2 py-1 bg-[#FAF8F5] hover:bg-[#CADBFB] border border-[#2D3142] rounded-xs font-mono text-[10px] font-bold text-[#2D3142] flex items-center gap-1"
+                        >
+                          <Pencil className="w-3 h-3" />
+                          <span>Edit</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playMechanicalClick(soundEnabled);
+                          onDeleteMilestone(ms.id);
+                        }}
+                        title="Delete archived deadline"
+                        aria-label={`Delete ${ms.title}`}
+                        className="p-1.5 bg-[#FAF8F5] hover:bg-[#ffdad6] border border-[#2D3142]/40 rounded-xs text-[#2D3142]/60 hover:text-[#BA1A1A]"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
     </div>
