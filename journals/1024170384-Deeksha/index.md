@@ -9,4 +9,4 @@
 
 ## Contribution Summary
 
-This journal records work related to the core application and task-planning experience of FOCUS.OS, including task organisation, recommendations, adaptive scheduling, task breakdown, interruption recovery and testing.
+This journal records work related to the core application and task-planning experience of FOCUS.OS, including task organisation, recommendations, adaptive scheduling, task breakdown, deadline and priority management, flexible scheduling, routine management, interruption recovery and functional evaluation. It documents the development and refinement of these features to provide users with a more organised and adaptive productivity experience.
