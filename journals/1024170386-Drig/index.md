@@ -7,5 +7,5 @@
 | 5 | 2 October 2026 | Cartridge Memory and User Customization | [week-5.md](./w5-cartridge-memory.md) |
 | 6 | 9 October 2026 | Database Persistence and User Data Isolation | [week-6.md](./w6-database-persistence.md) |
 
-### Contribution Summary
+## Contribution Summary
 This journal records work related to the sensory tools, user authentication and personalization aspects of FOCUS.OS, including the focus environment, login and session handling, settings management, Cartridge Memory, database persistence and user data isolation. It documents the development and refinement of these components to provide a consistent, secure and personalized application experience.
