@@ -6,6 +6,12 @@
 | 4 | 18 September 2026 | Adaptive Scheduling and Task Breakdown | [week-4.md](./week-4.md) |
 | 5 | 2 October 2026 | Handling Interruptions and Returning to Tasks | [week-5.md](./week-5.md) |
 | 6 | 9 October 2026 | Testing and Improving the Task Planning Experience | [week-6.md](./week-6.md) |
+| 7 | 16 October 2026 | Improving Task Recommendation Accuracy | [week-7.md](./week-7.md) |
+| 8 | 23 October 2026 | Improving Task Breakdown and Subtask Management | [week-8.md](./week-8.md) |
+| 9 | 30 October 2026 | Improving Deadline and Priority Management | [week-9.md](./week-9.md) |
+| 10 | 6 November 2026 | Handling Changes in Available Time | [week-10.md](./week-10.md) |
+| 11 | 20 November 2026 | Improving Task and Routine Organisation | [week-11.md](./week-11.md) |
+| 12 | 27 November 2026 | Final Review of the Adaptive Task Planning Experience | [week-12.md](./week-12.md) |
 
 ## Contribution Summary
 
