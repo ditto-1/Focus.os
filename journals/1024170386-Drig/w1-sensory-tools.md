@@ -1,5 +1,7 @@
 # Week 1: Sensory Tools and Focus Environment
 
+**Journal date:** 28 August 2026
+
 ## Problem: Audio Settings Not Persisting
 
 ### Error
