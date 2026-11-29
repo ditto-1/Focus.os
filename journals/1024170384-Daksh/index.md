@@ -9,4 +9,4 @@
 
 ## Contribution Summary
 
-This journal records work related to the focus-session and user-engagement experience of FOCUS.OS, including focus activity, progress tracking, the PixelPet companion, daily streaks and the integration of focus activity with task management.
+This journal records work related to the focus-session and user-engagement experience of FOCUS.OS, including focus sessions, activity tracking, the PixelPet virtual companion, daily streaks, progress monitoring and the integration of engagement features with productivity activities. It documents the development and refinement of these features to encourage consistent focus, improve user engagement and provide meaningful productivity feedback.
