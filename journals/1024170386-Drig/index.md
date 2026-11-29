@@ -1,7 +1,7 @@
 | Week | Journal date | Topic | Entry |
 |---|---|---|---|
 | 1 | 28 August 2026 | Sensory Tools and Focus Environment | [week-1.md](./w1-sensory-tools.md) |
-| 2 | 4 September 2026 | DUser Authentication and Login System | [week-2.md](./w2-user-authentication.md) |
+| 2 | 4 September 2026 | User Authentication and Login System | [week-2.md](./w2-user-authentication.md) |
 | 3 | 11 September 2026 | Authentication Refinement and Session Handling | [week-3.md](./w3-session-handling.md) |
 | 4 | 18 September 2026 | Settings System and Configuration | [week-4.md](./w4-settings-system.md) |
 | 5 | 2 October 2026 | Cartridge Memory and User Customization | [week-5.md](./w5-cartridge-memory.md) |
