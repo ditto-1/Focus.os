@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx test/scheduler.test.ts && tsx test/auth.test.ts && tsx test/subtasks.test.ts && tsx test/archive.test.ts && tsx test/zenCommitment.test.ts && tsx test/studyRoomThemes.test.ts"
+    "test": "tsx test/scheduler.test.ts && tsx test/auth.test.ts && tsx test/subtasks.test.ts && tsx test/archive.test.ts && tsx test/zenCommitment.test.ts && tsx test/studyRoomThemes.test.ts",
+    "db:push:test": "drizzle-kit push --config=src/db/drizzle.test.config.ts"
   },
   "dependencies": {
     "@google/genai": "^3.6.1",

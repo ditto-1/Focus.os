@@ -5,7 +5,14 @@ import {
   STUDY_ROOM_THEME_MAP,
   isValidStudyRoomTheme,
 } from '../src/data/studyRoomThemes';
-import { DatabaseService } from '../server/db';
+import { randomUUID } from 'node:crypto';
+import { eq } from 'drizzle-orm';
+import { users, userCompanionData } from '../src/db/schema';
+import {
+  getUserCompanionData,
+  saveUserCompanionData,
+} from '../src/db/repository';
+import { testDb, closeTestDb } from './helpers/testDb';
 import { StudyRoomThemeId } from '../src/types';
 
 console.log('🧪 Starting FOCUS.OS Study Room Themes Test Suite...\n');
@@ -22,6 +29,7 @@ async function runTest(name: string, fn: () => void | Promise<void>) {
   } catch (err: any) {
     console.error(`  ❌ FAIL: ${name}`);
     console.error(`     Error: ${err.message || err}`);
+    if (err.cause) console.error(`    Database cause:`, err.cause);
     if (err.stack) {
       console.error(err.stack.split('\n').slice(1, 4).join('\n'));
     }
@@ -98,61 +106,89 @@ async function main() {
     }
   });
 
-  await runTest('Test 4: DatabaseService persists and validates studyRoomTheme in companion state', async () => {
-    const db = new DatabaseService(':memory:');
-    const user = await db.createUser({
-      username: 'themeuser',
-      name: 'Theme Tester',
-      email: 'themeuser@focus.test',
-      password: 'StrongPassword!2026',
-      studyMajor: 'Design',
-      dailyGoalMinutes: 30,
-    });
+  await runTest('Test 4: PostgreSQL persists and validates studyRoomTheme in companion state', async () => {
+    const userId = randomUUID();
+    const now = Date.now();
 
-    // Initial invalid theme on fresh user falls back to 'cozy_loft'
-    db.saveUserCompanionData(user.id, {
-      availableMinutes: 45,
-      pet: {
-        id: 'sprout',
-        name: 'Sprout',
-        level: 2,
-        exp: 10,
-        maxExp: 100,
-        mood: 'happy',
-        berriesAvailable: 1,
-        berriesFed: 1,
-      },
-      activityLog: [],
-      scratchpad: 'Notes',
-      archiveRetention: 'week',
-      studyRoomTheme: 'not_a_real_theme',
-      milestoneDeadlines: [],
-    });
+    try {
+      await testDb.insert(users).values({
+        uid: userId,
+        username: `themeuser_${userId.replace(/-/g, '').slice(0, 12)}`,
+        name: 'Theme Tester',
+        email: `themeuser_${userId}@focus.test`,
+        createdAt: now,
+        updatedAt: now,
+      });
 
-    const defaultLoaded = db.getUserCompanionData(user.id);
-    assert.strictEqual(defaultLoaded?.studyRoomTheme, 'cozy_loft', 'Unknown initial theme defaults to cozy_loft');
+      // An invalid initial theme falls back to cozy_loft.
+      await saveUserCompanionData(
+        userId,
+        {
+          availableMinutes: 45,
+          pet: {
+            id: 'sprout',
+            name: 'Sprout',
+            level: 2,
+            exp: 10,
+            maxExp: 100,
+            mood: 'happy',
+            berriesAvailable: 1,
+            berriesFed: 1,
+          },
+          activityLog: [],
+          scratchpad: 'Notes',
+          archiveRetention: 'week',
+          studyRoomTheme: 'not_a_real_theme',
+          milestoneDeadlines: [],
+        },
+        testDb
+      );
 
-    // Valid theme updates and persists cleanly
-    db.saveUserCompanionData(user.id, {
-      studyRoomTheme: 'arcane_library',
-    });
+      const defaultLoaded = await getUserCompanionData(userId, testDb);
+      assert.strictEqual(
+        defaultLoaded?.studyRoomTheme,
+        'cozy_loft',
+        'Unknown initial theme defaults to cozy_loft'
+      );
 
-    const loaded = db.getUserCompanionData(user.id);
-    assert.ok(loaded, 'Companion data should be returned');
-    assert.strictEqual(loaded.studyRoomTheme, 'arcane_library', 'Selected studyRoomTheme round-trips');
+      // A valid theme update persists correctly.
+      await saveUserCompanionData(
+        userId,
+        { studyRoomTheme: 'arcane_library' },
+        testDb
+      );
 
-    // Invalid subsequent theme preserves existing valid theme
-    db.saveUserCompanionData(user.id, {
-      studyRoomTheme: 'still_not_a_real_theme',
-    });
+      const loaded = await getUserCompanionData(userId, testDb);
+      assert.ok(loaded, 'Companion data should be returned');
+      assert.strictEqual(
+        loaded.studyRoomTheme,
+        'arcane_library',
+        'Selected studyRoomTheme round-trips'
+      );
 
-    const preservedLoaded = db.getUserCompanionData(user.id);
-    assert.strictEqual(
-      preservedLoaded?.studyRoomTheme,
-      'arcane_library',
-      'Invalid update preserves existing valid studyRoomTheme'
-    );
+      // An invalid subsequent theme preserves the existing valid theme.
+      await saveUserCompanionData(
+        userId,
+        { studyRoomTheme: 'still_not_a_real_theme' },
+        testDb
+      );
+
+      const preservedLoaded = await getUserCompanionData(userId, testDb);
+      assert.strictEqual(
+        preservedLoaded?.studyRoomTheme,
+        'arcane_library',
+        'Invalid update preserves existing valid studyRoomTheme'
+      );
+    } finally {
+      // Delete only the user created by this test.
+      await testDb
+        .delete(userCompanionData)
+        .where(eq(userCompanionData.userId, userId));
+
+      await testDb.delete(users).where(eq(users.uid, userId));
+    }
   });
+
 
   console.log(`\n========================================`);
   console.log(`Study Room Themes Test Summary: ${testsPassed} / ${testsTotal} PASSED`);
@@ -163,4 +199,11 @@ async function main() {
   }
 }
 
-main();
+main()
+  .catch((error) => {
+    console.error('Study Room Themes test suite failed:', error);
+    process.exitCode = 1;
+  })
+  .finally(async () => {
+    await closeTestDb();
+  });

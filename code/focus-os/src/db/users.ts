@@ -5,6 +5,8 @@ import { db } from './index.ts';
 import { sessions, users } from './schema.ts';
 import { validateEmailFormat } from '../../server/emailValidation.ts';
 
+type TestableDatabase = typeof db;
+
 const scryptAsync = util.promisify(crypto.scrypt);
 
 export interface AppUser {
@@ -290,10 +292,10 @@ export async function getOrCreateGoogleUser(params: {
   }
 }
 
-export async function isUsernameAvailable(username: string): Promise<boolean> {
+export async function isUsernameAvailable(username: string, database: TestableDatabase = db): Promise<boolean> {
   try {
     const clean = username.trim().toLowerCase();
-    const [row] = await db
+    const [row] = await database
       .select({ uid: users.uid })
       .from(users)
       .where(eq(users.username, clean));
@@ -332,14 +334,17 @@ export async function findUserByUsernameOrEmail(identifier: string) {
   }
 }
 
-export async function createPasswordUser(params: {
-  username: string;
-  name: string;
-  email: string;
-  password: string;
-  studyMajor?: string;
-  dailyGoalMinutes?: number;
-}): Promise<AppUser> {
+export async function createPasswordUser(
+  params: {
+    username: string;
+    name: string;
+    email: string;
+    password: string;
+    studyMajor?: string;
+    dailyGoalMinutes?: number;
+  },
+  database: TestableDatabase = db
+): Promise<AppUser> {
   const uid = `usr-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
   const cleanUsername = params.username.trim().toLowerCase();
   const cleanEmail = params.email.trim().toLowerCase();
@@ -349,7 +354,7 @@ export async function createPasswordUser(params: {
   const goal = Number(params.dailyGoalMinutes) || 30;
 
   try {
-    const [created] = await db
+    const [created] = await database
       .insert(users)
       .values({
         uid,
@@ -380,7 +385,8 @@ export function toAppUser(row: typeof users.$inferSelect): AppUser {
 export async function createDbSession(
   userId: string,
   userAgent?: string,
-  durationDays = 30
+  durationDays = 30,
+  database: TestableDatabase = db
 ): Promise<{ token: string; expiresAt: number }> {
   try {
     const rawToken = generateSessionToken();
@@ -388,7 +394,7 @@ export async function createDbSession(
     const now = Date.now();
     const expiresAt = now + durationDays * 24 * 60 * 60 * 1000;
 
-    await db.insert(sessions).values({
+    await database.insert(sessions).values({
       tokenHash,
       userId,
       createdAt: now,
@@ -403,12 +409,12 @@ export async function createDbSession(
   }
 }
 
-export async function validateDbSession(rawToken: string): Promise<AppUser | null> {
+export async function validateDbSession(rawToken: string, database: TestableDatabase = db): Promise<AppUser | null> {
   if (!rawToken || typeof rawToken !== 'string') return null;
 
   try {
     const tokenHash = hashSessionToken(rawToken);
-    const [row] = await db
+    const [row] = await database
       .select({
         sessionExpiresAt: sessions.expiresAt,
         user: users,
@@ -420,7 +426,7 @@ export async function validateDbSession(rawToken: string): Promise<AppUser | nul
     if (!row) return null;
 
     if (row.sessionExpiresAt < Date.now()) {
-      await db.delete(sessions).where(eq(sessions.tokenHash, tokenHash));
+      await database.delete(sessions).where(eq(sessions.tokenHash, tokenHash));
       return null;
     }
 
@@ -431,11 +437,11 @@ export async function validateDbSession(rawToken: string): Promise<AppUser | nul
   }
 }
 
-export async function deleteDbSession(rawToken: string): Promise<void> {
+export async function deleteDbSession(rawToken: string, database: TestableDatabase = db): Promise<void> {
   if (!rawToken) return;
   try {
     const tokenHash = hashSessionToken(rawToken);
-    await db.delete(sessions).where(eq(sessions.tokenHash, tokenHash));
+    await database.delete(sessions).where(eq(sessions.tokenHash, tokenHash));
   } catch (error) {
     console.error('Database deleteDbSession failed:', error);
   }

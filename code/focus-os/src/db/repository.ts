@@ -30,15 +30,15 @@ const ALLOWED_MILESTONE_KINDS = new Set([
 // Tasks & Subtasks
 // ---------------------------------------------------------------------------
 
-export async function getUserTasks(userId: string): Promise<any[]> {
+export async function getUserTasks(userId: string, database: typeof db = db): Promise<any[]> {
   try {
     const [taskRows, subtaskRows] = await Promise.all([
-      db
+      database
         .select()
         .from(tasks)
         .where(eq(tasks.userId, userId))
         .orderBy(asc(tasks.createdAt)),
-      db
+      database
         .select()
         .from(subtasks)
         .where(eq(subtasks.userId, userId))
@@ -87,9 +87,9 @@ export async function getUserTasks(userId: string): Promise<any[]> {
   }
 }
 
-export async function saveAllUserTasks(userId: string, incomingTasks: any[]): Promise<void> {
+export async function saveAllUserTasks(userId: string, incomingTasks: any[], database: typeof db=db): Promise<void> {
   try {
-    await db.transaction(async (tx) => {
+    await database.transaction(async (tx) => {
       const now = Date.now();
       const validTasks = incomingTasks.filter(
         (t) => t && typeof t.id === 'string' && t.id.trim() && typeof t.title === 'string'
@@ -335,9 +335,9 @@ export async function saveAllUserRoutines(userId: string, incomingRoutines: any[
 // Companion State
 // ---------------------------------------------------------------------------
 
-export async function getUserCompanionData(userId: string): Promise<any | null> {
+export async function getUserCompanionData(userId: string, database: typeof db = db): Promise<any | null> {
   try {
-    const [row] = await db
+    const [row] = await database
       .select()
       .from(userCompanionData)
       .where(eq(userCompanionData.userId, userId));
@@ -379,11 +379,12 @@ export async function saveUserCompanionData(
     archiveRetention?: 'week' | 'month';
     milestoneDeadlines?: any[];
     studyRoomTheme?: string;
-  }
+  },
+  database: typeof db = db
 ): Promise<void> {
   try {
     const now = Date.now();
-    const existing = await getUserCompanionData(userId);
+    const existing = await getUserCompanionData(userId, database);
 
     const availableMinutes =
       data.availableMinutes !== undefined
@@ -466,7 +467,7 @@ export async function saveUserCompanionData(
       ? JSON.stringify(sanitizedMilestones)
       : JSON.stringify(existing?.milestoneDeadlines || []);
 
-    await db
+    await database
       .insert(userCompanionData)
       .values({
         userId,
