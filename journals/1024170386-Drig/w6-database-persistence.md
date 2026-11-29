@@ -1,5 +1,7 @@
 # Week 6: Database Persistence and User Data Isolation
 
+**Journal date:** 9 October 2026
+
 ## Error
 Browser-side storage was insufficient for maintaining user data across sessions, and there was a risk of one account displaying another user's information.
 
