@@ -1,5 +1,7 @@
 # Week 3: Authentication Refinement and Session Handling
 
+ **Journal date:** 11 September 2026
+ 
 ## Problem: User Session Not Maintained After Page Refresh
 
 ### Error
