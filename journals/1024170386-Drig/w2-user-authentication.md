@@ -1,5 +1,7 @@
 # Week 2: User Authentication and Login System
 
+**Journal date:** 4 September 2026
+
 ## Problem: Invalid Login Credentials Not Handled Properly
 
 ### Error
