@@ -1,5 +1,7 @@
 # Week 4: Settings System and Configuration
 
+**Journal date:** 18 September 2026
+
 ## Problem: Updated Settings Not Reflected Across Screens
 
 ### Error
