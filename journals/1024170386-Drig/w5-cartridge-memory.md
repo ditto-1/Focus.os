@@ -1,5 +1,7 @@
 # Week 5: Cartridge Memory and User Customization
 
+**Journal date:** 2 October 2026
+
 ## Problem: User Preferences Lost After Restarting the Application
 
 ### Error
