@@ -6,12 +6,12 @@
 | 4 | 18 September 2026 | Activity Tracking and Daily Streaks | [week-4.md](./week-4.md) |
 | 5 | 2 October 2026 | Connecting Focus Activity with the Rest of the Application | [week-5.md](./week-5.md) |
 | 6 | 9 October 2026 | Reviewing Progress Tracking and Account-Specific Streaks | [week-6.md](./week-6.md) |
-| 7 | 16 October 2026 | Improving Task Recommendation Accuracy | [week-7.md](./week-7.md) |
-| 8 | 23 October 2026 | Improving Task Breakdown and Subtask Management | [week-8.md](./week-8.md) |
-| 9 | 30 October 2026 | Improving Deadline and Priority Management | [week-9.md](./week-9.md) |
-| 10 | 6 November 2026 | Handling Changes in Available Time | [week-10.md](./week-10.md) |
-| 11 | 20 November 2026 | Improving Task and Routine Organisation | [week-11.md](./week-11.md) |
-| 12 | 27 November 2026 | Final Review of the Adaptive Task Planning Experience | [week-12.md](./week-12.md) |
+| 7 | 16 October 2026 | Improving Focus Session Feedback | [week-7.md](./week-7.md) |
+| 8 | 23 October 2026 | Improving PixelPet Progress and Engagement | [week-8.md](./week-8.md) |
+| 9 | 30 October 2026 | Reviewing Focus History and Activity Records | [week-9.md](./week-9.md) |
+| 10 | 6 November 2026 | Improving Daily Streak Behaviour | [week-10.md](./week-10.md) |
+| 11 | 20 November 2026 | Connecting Engagement Features with Productivity | [week-11.md](./week-11.md) |
+| 12 | 27 November 2026 | Final Review of Focus and Engagement Features | [week-12.md](./week-12.md) |
 
 ## Contribution Summary
 
