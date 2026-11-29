@@ -15,3 +15,6 @@ The usefulness of the application depends on how well these features work togeth
 
 ## Solution
 A final review of the task-planning workflow was carried out, covering the relationship between task information, recommendations, subtasks and unfinished activities. The review focused on maintaining consistency throughout the planning experience and identifying areas that could benefit from further refinement.
+
+## Further Work
+Additional evaluation with real users can help determine whether the recommendations are practical and whether the scheduling experience improves task organisation in everyday use.
